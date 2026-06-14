@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
+    "start": "node src/index.js",
     "dev": "node src/index.js",
+    "create-admin": "node create-admin.js",
     "seed-destinations": "node src/seedDestinations.js"
   },
   "dependencies": {
