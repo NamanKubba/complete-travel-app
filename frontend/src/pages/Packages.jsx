@@ -55,7 +55,7 @@ const TRENDING = [
 const COLLAGE_IMAGES = [
   { url: 'https://images.unsplash.com/photo-1537996194471-e657df975ab4?w=400&q=80', label: 'Bali', rotate: '-6deg', zIndex: 10, offset: 'top-2 left-4' },
   { url: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?w=400&q=80', label: 'Dubai', rotate: '2deg', zIndex: 20, offset: 'top-6 left-24' },
-  { url: 'https://images.unsplash.com/photo-1566837430227-b88ae46ec84d?w=400&q=80', label: 'Kashmir', rotate: '-2deg', zIndex: 15, offset: 'top-10 left-44' }
+  { url: 'https://images.unsplash.com/photo-1566837945700-30057527ade0?w=400&q=80', label: 'Kashmir', rotate: '-2deg', zIndex: 15, offset: 'top-10 left-44' }
 ];
 
 const SORT_OPTIONS = [
