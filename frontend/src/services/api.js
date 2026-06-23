@@ -32,11 +32,13 @@ apiClient.interceptors.response.use(
 
 
 // ── User Auth ────────────────────────────────────
-export const registerUser    = (data) => apiClient.post('/users/register', data);
-export const verifyUserOTP   = (data) => apiClient.post('/users/verify-otp', data);
-export const resendUserOTP   = (data) => apiClient.post('/users/resend-otp', data);
-export const loginUser       = (data) => apiClient.post('/users/login', data);
-export const getUserMe       = ()     => apiClient.get('/users/me');
+export const registerUser = (data) => apiClient.post('/users/register', data);
+export const verifyUserOTP = (data) => apiClient.post('/users/verify-otp', data);
+export const resendUserOTP = (data) => apiClient.post('/users/resend-otp', data);
+export const loginUser = (data) => apiClient.post('/users/login', data);
+export const getUserMe = () => apiClient.get('/users/me');
+export const forgotPassword = (data) => apiClient.post('/users/forgot-password', data);
+export const resetPassword = (data) => apiClient.post('/users/reset-password', data);
 
 // ── Packages ──────────────────────────────────────────────
 export const getPackages = (params = {}) => apiClient.get('/packages', { params });
@@ -69,6 +71,8 @@ export const updateCustomPackageStatus = (id, status) => apiClient.patch(`/custo
 // ── Admin ─────────────────────────────────────────────────
 export const registerAdmin = (data) => apiClient.post('/admin/register', data);
 export const loginAdmin = (data) => apiClient.post('/admin/login', data);
+export const forgotAdminPassword = (data) => apiClient.post('/admin/forgot-password', data);
+export const resetAdminPassword = (data) => apiClient.post('/admin/reset-password', data);
 export const verifyAdminToken = () => apiClient.get('/admin/verify');
 export const getDashboardStats = () => apiClient.get('/admin/dashboard');
 

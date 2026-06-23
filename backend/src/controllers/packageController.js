@@ -26,11 +26,9 @@ const sortPackages = (items, sortBy) => {
 
 export const getAllPackages = async (req, res, next) => {
   try {
-    const { category, search, sortBy = '-createdAt', page = 1, limit = 12, minPrice, maxPrice, minDuration, maxDuration, difficulty } = req.query;
+    const { category, search, sortBy = '-createdAt', page = 1, limit = 12, minPrice, maxPrice, minDuration, maxDuration, difficulty, all } = req.query;
 
     if (!isDbConnected()) {
-      const pageNumber = Math.max(parseInt(page, 10) || 1, 1);
-      const limitNumber = Math.max(parseInt(limit, 10) || 12, 1);
       let filtered = mockPackages.filter(pkg => matchesPackageQuery(pkg, { category, search }));
       
       // Memory store filtering
@@ -41,14 +39,22 @@ export const getAllPackages = async (req, res, next) => {
       if (difficulty) filtered = filtered.filter(p => p.difficulty === difficulty);
 
       const sorted = sortPackages(filtered, sortBy);
-      const start = (pageNumber - 1) * limitNumber;
-      const data = sorted.slice(start, start + limitNumber);
+      
+      let data = sorted;
+      const isPaginated = all !== 'true' && limit !== '0';
+      
+      if (isPaginated) {
+        const pageNumber = Math.max(parseInt(page, 10) || 1, 1);
+        const limitNumber = Math.max(parseInt(limit, 10) || 12, 1);
+        const start = (pageNumber - 1) * limitNumber;
+        data = sorted.slice(start, start + limitNumber);
+      }
 
       return res.status(200).json({
         success: true,
         count: data.length,
         total: filtered.length,
-        pages: Math.ceil(filtered.length / limitNumber),
+        pages: isPaginated ? Math.ceil(filtered.length / (parseInt(limit, 10) || 12)) : 1,
         data,
       });
     }
@@ -79,20 +85,22 @@ export const getAllPackages = async (req, res, next) => {
       query.difficulty = difficulty;
     }
 
-    const skip = (page - 1) * limit;
+    const isPaginated = all !== 'true' && limit !== '0';
+    let packagesQuery = Package.find(query).sort(sortBy);
 
-    const packages = await Package.find(query)
-      .sort(sortBy)
-      .skip(skip)
-      .limit(parseInt(limit));
+    if (isPaginated) {
+      const skip = (page - 1) * parseInt(limit);
+      packagesQuery = packagesQuery.skip(skip).limit(parseInt(limit));
+    }
 
+    const packages = await packagesQuery;
     const total = await Package.countDocuments(query);
 
     res.status(200).json({
       success: true,
       count: packages.length,
       total,
-      pages: Math.ceil(total / limit),
+      pages: isPaginated ? Math.ceil(total / parseInt(limit)) : 1,
       data: packages,
     });
   } catch (error) {

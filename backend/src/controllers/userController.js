@@ -66,7 +66,7 @@ export const verifyOTPAndRegister = async (req, res, next) => {
       userId = user._id; userName = user.name; userEmail = user.email;
     } else {
       userId = 'user-' + Date.now();
-      const user = { _id: userId, name, email: emailLower, phone, role: 'customer' };
+      const user = { _id: userId, name, email: emailLower, phone, password: passwordHash, role: 'customer' };
       memUsers.set(userId, user);
       userId = user._id; userName = user.name; userEmail = user.email;
     }
@@ -104,11 +104,18 @@ export const loginUser = async (req, res, next) => {
 
 /* ─── Resend OTP ─── */
 export const resendOTP = async (req, res) => {
-  const { email, name } = req.body;
+  const { email, name, type } = req.body;
   if (!email) return res.status(400).json({ success: false, message: 'Email required' });
   const otp = generateOTP();
-  // Re-store with same pending data if exists, else just send
-  storeOTP(email, { otp, name: name || 'Traveler', email, phone: '', passwordHash: '' });
+
+  if (type === 'reset') {
+    // Password-reset resend — preserve reset context
+    storeOTP(email, { otp, type: 'reset', email: email.toLowerCase() });
+  } else {
+    // Registration resend — preserve existing pending data if available
+    storeOTP(email, { otp, name: name || 'Traveler', email, phone: '', passwordHash: '' });
+  }
+
   await sendOTPEmail(email, name || 'Traveler', otp);
   res.json({ success: true, message: 'OTP resent successfully' });
 };
@@ -125,5 +132,66 @@ export const getMe = async (req, res, next) => {
     const user = await User.findById(userId);
     if (!user) return res.status(404).json({ success: false, message: 'User not found' });
     res.json({ success: true, user: { id: user._id, name: user.name, email: user.email, role: 'customer' } });
+  } catch (err) { next(err); }
+};
+
+/* ─── Forgot Password → send reset OTP ─── */
+export const forgotPassword = async (req, res, next) => {
+  try {
+    const { email } = req.body;
+    if (!email) return res.status(400).json({ success: false, message: 'Email is required' });
+
+    const emailLower = email.toLowerCase();
+    let userName = 'Traveler';
+
+    if (isDbConnected()) {
+      const user = await User.findOne({ email: emailLower });
+      if (!user) return res.status(404).json({ success: false, message: 'No account found with this email' });
+      userName = user.name || 'Traveler';
+    } else {
+      const user = [...memUsers.values()].find(u => u.email === emailLower);
+      if (!user) return res.status(404).json({ success: false, message: 'No account found with this email' });
+      userName = user.name || 'Traveler';
+    }
+
+    const otp = generateOTP();
+    storeOTP(emailLower, { otp, type: 'reset', email: emailLower });
+    sendOTPEmail(emailLower, userName, otp);
+
+    logger.info(`Password reset OTP sent to: ${emailLower}`);
+    res.json({ success: true, message: 'Reset code sent to your email' });
+  } catch (err) { next(err); }
+};
+
+/* ─── Reset Password ─── */
+export const resetPassword = async (req, res, next) => {
+  try {
+    const { email, otp, newPassword } = req.body;
+    if (!email || !otp || !newPassword)
+      return res.status(400).json({ success: false, message: 'Email, OTP and new password are required' });
+    if (newPassword.length < 6)
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+
+    const emailLower = email.toLowerCase();
+    const result = verifyOTP(emailLower, otp);
+    if (!result.valid)
+      return res.status(400).json({ success: false, message: result.message });
+    if (result.data?.type !== 'reset')
+      return res.status(400).json({ success: false, message: 'Invalid reset code. Please request a new code.' });
+
+    if (isDbConnected()) {
+      const user = await User.findOne({ email: emailLower }).select('+password');
+      if (!user) return res.status(404).json({ success: false, message: 'No account found with this email' });
+      user.password = newPassword;
+      await user.save();
+    } else {
+      const user = [...memUsers.values()].find(u => u.email === emailLower);
+      if (!user) return res.status(404).json({ success: false, message: 'No account found with this email' });
+      const salt = await bcryptjs.genSalt(10);
+      user.password = await bcryptjs.hash(newPassword, salt);
+    }
+
+    logger.info(`Password reset for: ${emailLower}`);
+    res.json({ success: true, message: 'Password reset successfully' });
   } catch (err) { next(err); }
 };

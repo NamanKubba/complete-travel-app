@@ -105,11 +105,19 @@ export const getAllCustomPackages = async (req, res, next) => {
       const all = Array.from(memStore.values());
       return res.status(200).json({ success: true, count: all.length, total: all.length, data: all });
     }
-    const { status, page = 1, limit = 20 } = req.query;
+    const { status, page = 1, limit = 20, all } = req.query;
     let query = {};
     if (status) query.status = status;
-    const skip = (page - 1) * limit;
-    const packages = await CustomPackage.find(query).sort('-createdAt').skip(skip).limit(parseInt(limit));
+
+    const isPaginated = all !== 'true' && limit !== '0';
+    let packagesQuery = CustomPackage.find(query).sort('-createdAt');
+
+    if (isPaginated) {
+      const skip = (page - 1) * parseInt(limit);
+      packagesQuery = packagesQuery.skip(skip).limit(parseInt(limit));
+    }
+
+    const packages = await packagesQuery;
     const total = await CustomPackage.countDocuments(query);
     res.status(200).json({ success: true, count: packages.length, total, data: packages });
   } catch (error) {

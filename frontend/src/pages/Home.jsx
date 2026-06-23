@@ -15,7 +15,7 @@ import { useCart } from '../context/CartContext';
 function fmt(n) {
   if (!n) return '₹0';
   if (n >= 100000) return '₹' + (n / 100000).toFixed(1) + 'L';
-  if (n >= 1000)   return '₹' + Math.round(n / 1000) + 'k';
+  if (n >= 1000) return '₹' + Math.round(n / 1000) + 'k';
   return '₹' + n;
 }
 
@@ -38,14 +38,14 @@ function useCounter(end, duration = 2000) {
 }
 
 const POPULAR_CITIES = [
-  'New Delhi','Mumbai','Bangalore','Chennai','Kolkata','Hyderabad',
-  'Pune','Ahmedabad','Jaipur','Surat','Goa','Kochi',
+  'New Delhi', 'Mumbai', 'Bangalore', 'Chennai', 'Kolkata', 'Hyderabad',
+  'Pune', 'Ahmedabad', 'Jaipur', 'Surat', 'Goa', 'Kochi',
 ];
 
 const DEST_SUGGESTIONS = [
-  'Goa','Manali','Kashmir','Shimla','Jaipur','Udaipur','Jaisalmer',
-  'Kerala','Andaman','Mumbai','Bali','Dubai','Thailand','Singapore',
-  'Maldives','Vietnam','Turkey','Switzerland',
+  'Goa', 'Manali', 'Kashmir', 'Shimla', 'Jaipur', 'Udaipur', 'Jaisalmer',
+  'Kerala', 'Andaman', 'Mumbai', 'Bali', 'Dubai', 'Thailand', 'Singapore',
+  'Maldives', 'Vietnam', 'Turkey', 'Switzerland',
 ];
 
 /* ── Destination Card on homepage ── */
@@ -89,7 +89,7 @@ function FeaturedCard({ pkg }) {
           </div>
         </div>
         <div className="text-xs text-surface-400 mb-3 flex items-center gap-2">
-          <Clock className="w-3 h-3" />{pkg.duration}D/{Math.max(1,pkg.duration-1)}N
+          <Clock className="w-3 h-3" />{pkg.duration}D/{Math.max(1, pkg.duration - 1)}N
           <MapPin className="w-3 h-3 ml-1" />{pkg.destination}
         </div>
         <div className="flex items-center justify-between">
@@ -111,7 +111,8 @@ function PackagesSearch({ navigate }) {
   const [from, setFrom] = useState('New Delhi');
   const [to, setTo] = useState('Goa');
   const [date, setDate] = useState('');
-  const [rooms, setRooms] = useState('1 Room, 2 Guests');
+  const [roomCount, setRoomCount] = useState(1);
+  const [guestCount, setGuestCount] = useState(2);
   const [subTab, setSubTab] = useState('Honeymoon');
   const [showFromDD, setShowFromDD] = useState(false);
   const [showToDD, setShowToDD] = useState(false);
@@ -131,12 +132,12 @@ function PackagesSearch({ navigate }) {
       </div>
 
       {/* Fields */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 border border-surface-200 rounded-2xl divide-y sm:divide-y-0 sm:divide-x divide-surface-200 mb-5 bg-white">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-surface-200 rounded-2xl divide-y sm:divide-y-0 sm:divide-x divide-surface-200 mb-5 bg-white overflow-hidden">
         {/* From */}
-        <div className="relative p-4 search-field-box">
-          <div className="text-[11px] font-bold text-surface-400 uppercase tracking-wider mb-1">FROM CITY</div>
+        <div className="relative p-4 search-field-box min-w-0 overflow-hidden">
+          <div className="text-[11px] font-bold text-surface-400 uppercase tracking-wider mb-1 truncate">FROM CITY</div>
           <input value={from} onChange={e => setFrom(e.target.value)} onFocus={() => setShowFromDD(true)}
-            className="w-full font-bold text-surface-800 text-base bg-transparent border-0 p-0 focus:outline-none focus:ring-0" />
+            className="w-full font-bold text-surface-800 text-base bg-transparent border-0 p-0 focus:outline-none focus:ring-0 min-w-0" />
           <div className="text-xs text-surface-400 mt-0.5">India</div>
           {showFromDD && (
             <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-surface-200 rounded-xl shadow-xl z-50 max-h-52 overflow-y-auto">
@@ -149,8 +150,8 @@ function PackagesSearch({ navigate }) {
         </div>
 
         {/* To */}
-        <div className="relative p-4 search-field-box">
-          <div className="text-[11px] font-bold text-surface-400 uppercase tracking-wider mb-1">TO CITY/COUNTRY/CATEGORY</div>
+        <div className="relative p-4 search-field-box min-w-0 overflow-hidden">
+          <div className="text-[11px] font-bold text-surface-400 uppercase mb-1 leading-tight truncate">TO CITY/COUNTRY/CATEGORY</div>
           <input value={to} onChange={e => setTo(e.target.value)} onFocus={() => setShowToDD(true)}
             className="w-full font-bold text-surface-800 text-base bg-transparent border-0 p-0 focus:outline-none focus:ring-0" />
           <div className="text-xs text-surface-400 mt-0.5">India or International</div>
@@ -165,18 +166,51 @@ function PackagesSearch({ navigate }) {
         </div>
 
         {/* Date */}
-        <div className="p-4">
-          <div className="text-[11px] font-bold text-surface-400 uppercase tracking-wider mb-1">DEPARTURE DATE</div>
-          <input type="date" value={date} onChange={e => setDate(e.target.value)}
-            className="w-full font-bold text-surface-800 text-sm bg-transparent border-0 p-0 focus:outline-none focus:ring-0" />
-          <div className="text-xs text-surface-400 mt-0.5">Select Date</div>
+        <div className="relative p-4 min-w-0 overflow-hidden cursor-pointer" onClick={() => document.getElementById('dep-date-input').showPicker?.()  }>
+          <div className="text-[11px] font-bold text-surface-400 uppercase mb-1 leading-tight">DEPARTURE DATE</div>
+          <div className="font-bold text-surface-800 text-base leading-tight truncate">
+            {date ? new Date(date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Select Date'}
+          </div>
+          <div className="text-xs text-surface-400 mt-0.5">{date ? 'Tap to change' : 'Click to pick'}</div>
+          <input id="dep-date-input" type="date" value={date} onChange={e => setDate(e.target.value)}
+            className="absolute inset-0 opacity-0 w-full h-full cursor-pointer" />
         </div>
 
         {/* Rooms */}
-        <div className="p-4">
-          <div className="text-[11px] font-bold text-surface-400 uppercase tracking-wider mb-1">ROOMS & GUESTS</div>
-          <div className="font-bold text-surface-800 text-base">{rooms}</div>
-          <div className="text-xs text-surface-400 mt-0.5">Select Rooms</div>
+        <div className="p-4 min-w-0">
+          <div className="text-[11px] font-bold text-surface-400 uppercase mb-2 leading-tight">ROOMS & GUESTS</div>
+          {/* Guests row */}
+          <div className="flex items-center justify-between gap-1 mb-1.5">
+            <div className="text-xs font-semibold text-surface-600 shrink-0">
+              <span className="font-bold text-surface-800">{guestCount}</span> Guest{guestCount !== 1 ? 's' : ''}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button type="button" onClick={() => setGuestCount(v => Math.max(1, v - 1))}
+                className="w-6 h-6 rounded-full bg-surface-100 hover:bg-primary-100 flex items-center justify-center transition-colors">
+                <Minus className="w-3 h-3 text-surface-600" />
+              </button>
+              <button type="button" onClick={() => setGuestCount(v => Math.min(20, v + 1))}
+                className="w-6 h-6 rounded-full bg-surface-100 hover:bg-primary-100 flex items-center justify-center transition-colors">
+                <Plus className="w-3 h-3 text-surface-600" />
+              </button>
+            </div>
+          </div>
+          {/* Rooms row */}
+          <div className="flex items-center justify-between gap-1">
+            <div className="text-xs font-semibold text-surface-600 shrink-0">
+              <span className="font-bold text-surface-800">{roomCount}</span> Room{roomCount !== 1 ? 's' : ''}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              <button type="button" onClick={() => setRoomCount(v => Math.max(1, v - 1))}
+                className="w-6 h-6 rounded-full bg-surface-100 hover:bg-primary-100 flex items-center justify-center transition-colors">
+                <Minus className="w-3 h-3 text-surface-600" />
+              </button>
+              <button type="button" onClick={() => setRoomCount(v => Math.min(8, v + 1))}
+                className="w-6 h-6 rounded-full bg-surface-100 hover:bg-primary-100 flex items-center justify-center transition-colors">
+                <Plus className="w-3 h-3 text-surface-600" />
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -200,7 +234,7 @@ function TripBuilderSearch({ navigate }) {
   const [allDests, setAllDests] = useState([]);
 
   useEffect(() => {
-    getAllDestinations().then(r => setAllDests(r.data.data || [])).catch(() => {});
+    getAllDestinations().then(r => setAllDests(r.data.data || [])).catch(() => { });
   }, []);
 
   const filtered = allDests.filter(d => !destInput || d.name.toLowerCase().includes(destInput.toLowerCase())).slice(0, 7);
@@ -282,9 +316,9 @@ function TripBuilderSearch({ navigate }) {
             </div>
           )}
           <div className="flex items-center gap-1 border border-surface-200 rounded-xl px-3 py-2.5 bg-white">
-            <button onClick={() => setDestDays(d => Math.max(1, d-1))} className="text-surface-400 hover:text-primary-600"><Minus className="w-3 h-3" /></button>
+            <button onClick={() => setDestDays(d => Math.max(1, d - 1))} className="text-surface-400 hover:text-primary-600"><Minus className="w-3 h-3" /></button>
             <span className="font-bold text-surface-700 text-sm w-10 text-center">{destDays}N</span>
-            <button onClick={() => setDestDays(d => Math.min(30, d+1))} className="text-surface-400 hover:text-primary-600"><Plus className="w-3 h-3" /></button>
+            <button onClick={() => setDestDays(d => Math.min(30, d + 1))} className="text-surface-400 hover:text-primary-600"><Plus className="w-3 h-3" /></button>
           </div>
         </div>
       </div>
@@ -400,7 +434,7 @@ export default function Home() {
                   { ref: c1.ref, count: c1.count, suffix: '+', label: 'Happy Travelers' },
                   { ref: c2.ref, count: c2.count, suffix: '+', label: 'Tour Packages' },
                   { ref: c3.ref, count: c3.count, suffix: '+', label: 'Countries' },
-                  { ref: c4.ref, count: c4.count, suffix: '',  label: 'Customer Rating', prefix: '' },
+                  { ref: c4.ref, count: c4.count, suffix: '', label: 'Customer Rating', prefix: '' },
                 ].map((s, i) => (
                   <div key={i} ref={s.ref}>
                     <div className="font-display font-extrabold text-xl sm:text-2xl text-white">{s.prefix}{s.count.toLocaleString()}{s.suffix}</div>
@@ -504,10 +538,10 @@ export default function Home() {
           </div>
           <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
             {[
-              { icon: Shield,    color: 'bg-blue-50 text-blue-600',   title: 'Safe & Secure',     desc: '100% secure bookings with full refund protection' },
-              { icon: Award,     color: 'bg-amber-50 text-amber-600', title: 'Best Price',         desc: 'Price match guarantee on all packages' },
-              { icon: Headphones,color: 'bg-green-50 text-green-600', title: '24/7 Support',       desc: 'Expert travel assistance round the clock' },
-              { icon: CreditCard,color: 'bg-violet-50 text-violet-600',title: 'Easy EMI',          desc: 'Flexible payment options for every budget' },
+              { icon: Shield, color: 'bg-blue-50 text-blue-600', title: 'Safe & Secure', desc: '100% secure bookings with full refund protection' },
+              { icon: Award, color: 'bg-amber-50 text-amber-600', title: 'Best Price', desc: 'Price match guarantee on all packages' },
+              { icon: Headphones, color: 'bg-green-50 text-green-600', title: '24/7 Support', desc: 'Expert travel assistance round the clock' },
+              { icon: CreditCard, color: 'bg-violet-50 text-violet-600', title: 'Easy EMI', desc: 'Flexible payment options for every budget' },
             ].map((f, i) => (
               <motion.div key={i} initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.1 }}
                 className="bg-surface-50 rounded-2xl p-6 text-center hover:shadow-card transition-all">

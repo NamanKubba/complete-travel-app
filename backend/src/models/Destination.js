@@ -8,6 +8,10 @@ const destinationSchema = new mongoose.Schema(
       unique: true,
     },
     country: String,
+    isInternational: {
+      type: Boolean,
+      default: false,
+    },
     region: String,
     description: String,
     image: String,

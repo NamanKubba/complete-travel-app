@@ -84,24 +84,27 @@ export const createBooking = async (req, res, next) => {
 
 export const getAllBookings = async (req, res, next) => {
   try {
-    const { status, sortBy = '-createdAt', page = 1, limit = 20 } = req.query;
+    const { status, sortBy = '-createdAt', page = 1, limit = 20, all } = req.query;
 
     let query = {};
     if (status) query.status = status;
 
-    const skip = (page - 1) * limit;
-    const bookings = await Booking.find(query)
-      .sort(sortBy)
-      .skip(skip)
-      .limit(parseInt(limit));
+    const isPaginated = all !== 'true' && limit !== '0';
+    let bookingsQuery = Booking.find(query).sort(sortBy);
 
+    if (isPaginated) {
+      const skip = (page - 1) * parseInt(limit);
+      bookingsQuery = bookingsQuery.skip(skip).limit(parseInt(limit));
+    }
+
+    const bookings = await bookingsQuery;
     const total = await Booking.countDocuments(query);
 
     res.status(200).json({
       success: true,
       count: bookings.length,
       total,
-      pages: Math.ceil(total / limit),
+      pages: isPaginated ? Math.ceil(total / parseInt(limit)) : 1,
       data: bookings,
     });
   } catch (error) {
