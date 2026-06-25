@@ -26,7 +26,7 @@ const send = async (options) => {
   const t = getTransporter();
   if (!t) return; // graceful no-op when email not configured
   try {
-    await t.sendMail({ from: `"WanderLust Travel" <${process.env.EMAIL_USER}>`, ...options });
+    await t.sendMail({ from: `"TravelHub Travel" <${process.env.EMAIL_USER}>`, ...options });
     logger.info(`Email sent to ${options.to} — "${options.subject}"`);
   } catch (err) {
     logger.error(`Email send error: ${err.message}`);
@@ -51,7 +51,7 @@ export const sendBookingConfirmation = async (booking) => {
           <tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Total Price</strong></td><td style="padding:8px;border:1px solid #e5e7eb"><strong>$${booking.totalPrice}</strong></td></tr>
           ${booking.specialRequests ? `<tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Special Requests</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${booking.specialRequests}</td></tr>` : ''}
         </table>
-        <p style="margin-top:20px">Our team will be in touch within 24 hours. Thank you for choosing WanderLust!</p>
+        <p style="margin-top:20px">Our team will be in touch within 24 hours. Thank you for choosing TravelHub!</p>
       </div>
     `,
   });
@@ -117,7 +117,7 @@ export const sendCustomPackageAck = async (customPackage) => {
           ${customPackage.destinations.map((d) => `<li>${d.name} — ${d.days} days</li>`).join('')}
         </ul>
         <p><strong>Estimated Total: $${customPackage.totalPrice}</strong></p>
-        <p>Thank you for choosing WanderLust! 🌍</p>
+        <p>Thank you for choosing TravelHub! 🌍</p>
       </div>
     `,
   });
@@ -144,7 +144,7 @@ export const sendPasswordReset = async (email, resetToken) => {
   const resetLink = `${process.env.FRONTEND_URL?.split(',')[0]}/reset-password?token=${resetToken}`;
   await send({
     to: email,
-    subject: 'Password Reset — WanderLust',
+    subject: 'Password Reset — TravelHub',
     html: `
       <h2>Password Reset Request</h2>
       <p><a href="${resetLink}" style="background:#7c3aed;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none">Reset Password</a></p>

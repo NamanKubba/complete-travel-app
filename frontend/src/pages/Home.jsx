@@ -561,7 +561,7 @@ export default function Home() {
       <section className="py-14 bg-white">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-12">
-            <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-surface-900 mb-3">Why Choose WanderLust?</h2>
+            <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-surface-900 mb-3">Why Choose TravelHub?</h2>
             <p className="text-surface-400 max-w-xl mx-auto">We make every trip stress-free with expert planning, 24/7 support, and the best prices.</p>
           </div>
           <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
