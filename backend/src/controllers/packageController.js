@@ -66,7 +66,12 @@ export const getAllPackages = async (req, res, next) => {
     }
 
     if (search) {
-      query.$text = { $search: search };
+      const searchRegex = new RegExp(search, 'i');
+      query.$or = [
+        { title: searchRegex },
+        { description: searchRegex },
+        { destination: searchRegex },
+      ];
     }
 
     if (minPrice || maxPrice) {

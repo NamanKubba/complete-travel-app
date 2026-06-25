@@ -109,24 +109,51 @@ function FeaturedCard({ pkg }) {
 /* ── Hero Search (Holiday Packages tab only) ── */
 function PackagesSearch({ navigate }) {
   const [from, setFrom] = useState('New Delhi');
-  const [to, setTo] = useState('Goa');
+  const [to, setTo] = useState('');
   const [date, setDate] = useState('');
   const [roomCount, setRoomCount] = useState(1);
   const [guestCount, setGuestCount] = useState(2);
-  const [subTab, setSubTab] = useState('Honeymoon');
+  const [subTab, setSubTab] = useState('Search');
   const [showFromDD, setShowFromDD] = useState(false);
   const [showToDD, setShowToDD] = useState(false);
+  const fromRef = useRef(null);
+  const toRef = useRef(null);
 
-  const SUB_TABS = ['Search', 'Honeymoon', 'Visa Free Packages', 'Group Tour Packages', 'Last Minute Deals'];
+  // Close dropdowns on outside click
+  useEffect(() => {
+    const handler = (e) => {
+      if (fromRef.current && !fromRef.current.contains(e.target)) setShowFromDD(false);
+      if (toRef.current && !toRef.current.contains(e.target)) setShowToDD(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, []);
+
+  const SUB_TABS = [
+    { label: 'Search', category: '' },
+    { label: 'Honeymoon', category: 'Honeymoon' },
+    { label: 'Adventure', category: 'Adventure' },
+    { label: 'Family', category: 'Family' },
+    { label: 'Luxury', category: 'Luxury' },
+    { label: 'Beach', category: 'Beach' },
+  ];
+
+  const handleSearch = () => {
+    const activeTab = SUB_TABS.find(t => t.label === subTab);
+    const params = new URLSearchParams();
+    if (to.trim()) params.set('search', to.trim());
+    if (activeTab?.category) params.set('category', activeTab.category);
+    navigate(`/packages${params.toString() ? '?' + params.toString() : ''}`);
+  };
 
   return (
     <div>
       {/* Sub tabs */}
       <div className="flex gap-1 mb-5 overflow-x-auto pb-1">
         {SUB_TABS.map(t => (
-          <button key={t} onClick={() => setSubTab(t)}
-            className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-all shrink-0 ${subTab === t ? 'bg-primary-600 text-white shadow-md' : 'bg-surface-100 text-surface-600 hover:bg-surface-200'}`}>
-            {t}
+          <button key={t.label} onClick={() => setSubTab(t.label)}
+            className={`px-4 py-2 rounded-full text-sm font-semibold whitespace-nowrap transition-all shrink-0 ${subTab === t.label ? 'bg-primary-600 text-white shadow-md' : 'bg-surface-100 text-surface-600 hover:bg-surface-200'}`}>
+            {t.label}
           </button>
         ))}
       </div>
@@ -134,7 +161,7 @@ function PackagesSearch({ navigate }) {
       {/* Fields */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-surface-200 rounded-2xl divide-y sm:divide-y-0 sm:divide-x divide-surface-200 mb-5 bg-white overflow-hidden">
         {/* From */}
-        <div className="relative p-4 search-field-box min-w-0 overflow-hidden">
+        <div ref={fromRef} className="relative p-4 search-field-box min-w-0 overflow-hidden">
           <div className="text-[11px] font-bold text-surface-400 uppercase tracking-wider mb-1 truncate">FROM CITY</div>
           <input value={from} onChange={e => setFrom(e.target.value)} onFocus={() => setShowFromDD(true)}
             className="w-full font-bold text-surface-800 text-base bg-transparent border-0 p-0 focus:outline-none focus:ring-0 min-w-0" />
@@ -150,10 +177,11 @@ function PackagesSearch({ navigate }) {
         </div>
 
         {/* To */}
-        <div className="relative p-4 search-field-box min-w-0 overflow-hidden">
+        <div ref={toRef} className="relative p-4 search-field-box min-w-0 overflow-hidden">
           <div className="text-[11px] font-bold text-surface-400 uppercase mb-1 leading-tight truncate">TO CITY/COUNTRY/CATEGORY</div>
           <input value={to} onChange={e => setTo(e.target.value)} onFocus={() => setShowToDD(true)}
-            className="w-full font-bold text-surface-800 text-base bg-transparent border-0 p-0 focus:outline-none focus:ring-0" />
+            placeholder="Type a destination..."
+            className="w-full font-bold text-surface-800 text-base bg-transparent border-0 p-0 focus:outline-none focus:ring-0 placeholder:text-surface-300 placeholder:font-normal" />
           <div className="text-xs text-surface-400 mt-0.5">India or International</div>
           {showToDD && (
             <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-surface-200 rounded-xl shadow-xl z-50 max-h-52 overflow-y-auto">
@@ -216,7 +244,7 @@ function PackagesSearch({ navigate }) {
 
       {/* CTA */}
       <div className="flex justify-center">
-        <button onClick={() => navigate(`/packages?search=${encodeURIComponent(to)}&category=${encodeURIComponent(subTab === 'Search' ? '' : subTab)}`)}
+        <button onClick={handleSearch}
           className="bg-gradient-to-r from-blue-500 to-indigo-600 hover:from-blue-600 hover:to-indigo-700 text-white font-extrabold text-sm sm:text-base px-8 sm:px-16 py-3.5 sm:py-4 rounded-full shadow-xl hover:shadow-indigo-500/30 transition-all duration-300 tracking-wide uppercase w-full sm:w-auto">
           SEARCH PACKAGES
         </button>
