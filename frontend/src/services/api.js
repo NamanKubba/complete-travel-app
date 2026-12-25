@@ -45,6 +45,8 @@ export const getPackages = (params = {}) => apiClient.get('/packages', { params 
 export const getAllPackages = (params = {}) => apiClient.get('/packages', { params });
 export const getPackageById = (id) => apiClient.get(`/packages/${id}`);
 export const getFeaturedPackages = () => apiClient.get('/packages/featured');
+export const getTripDiscovery = () => apiClient.get('/packages/discovery');
+export const getTripRecommendations = (preferences) => apiClient.post('/packages/recommendations', preferences);
 export const getPackagesByCategory = (category) => apiClient.get(`/packages/category/${category}`);
 export const createPackage = (data) => apiClient.post('/packages', data);
 export const createPackageWithImages = (formData) => apiClient.post('/packages', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
@@ -63,10 +65,8 @@ export const getBookingStats = () => apiClient.get('/bookings/stats');
 export const createCustomPackage = (data) => apiClient.post('/custom-packages', data);
 export const getCustomPackage = (id) => apiClient.get(`/custom-packages/${id}`);
 export const getAllCustomPackages = (params = {}) => apiClient.get('/custom-packages', { params });
-export const updateCustomPackage = (id, data) => apiClient.put(`/custom-packages/${id}`, data);
-export const submitCustomPackage = (id) => apiClient.post(`/custom-packages/${id}/submit`);
 export const deleteCustomPackage = (id) => apiClient.delete(`/custom-packages/${id}`);
-export const updateCustomPackageStatus = (id, status) => apiClient.patch(`/custom-packages/${id}/status`, { status });
+export const updateCustomPackageStatus = (id, status, details) => apiClient.patch(`/custom-packages/${id}/status`, { status, ...details });
 
 // ── Admin ─────────────────────────────────────────────────
 export const registerAdmin = (data) => apiClient.post('/admin/register', data);
@@ -78,9 +78,22 @@ export const getDashboardStats = () => apiClient.get('/admin/dashboard');
 
 // ── Contact ───────────────────────────────────────────────
 export const submitContact = (data) => apiClient.post('/contact', data);
+export const getContactMessages = (params = {}) => apiClient.get('/contact', { params });
+export const updateContactMessage = (id, status) => apiClient.patch(`/contact/${id}`, { status });
+
+// Loads every page of a list, 100 at a time.
+export const fetchAllPages = async (getPage) => {
+  const first = await getPage({ page: 1, limit: 100 });
+  const items = [...first.data.data];
+  for (let page = 2; page <= first.data.pages; page += 1) {
+    items.push(...(await getPage({ page, limit: 100 })).data.data);
+  }
+  return items;
+};
 
 // ── Destinations ──────────────────────────────────────────
 export const getAllDestinations = (params = {}) => apiClient.get('/destinations', { params });
+export const calculateDestinationPrice = (data) => apiClient.post('/destinations/calculate-price', data);
 export const getDestinationById = (id) => apiClient.get(`/destinations/${id}`);
 export const getDestinationsByCategory = (category) =>
   apiClient.get(`/destinations/category/${category}`);

@@ -1,15 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion, useInView, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import {
-  Plane, MapPin, Star, ArrowRight, Shield, Clock, Users, Heart,
-  Sparkles, Calendar, Award, Headphones, CreditCard, Play, Plus,
-  Minus, Trash2, Route, ShoppingCart, IndianRupee, CheckCircle2,
-  X, Search, ChevronRight,
+  Plane, MapPin, ArrowRight, Clock, Sparkles, Headphones, IndianRupee, Plus,
+  Minus, Route, ShoppingCart, X,
 } from 'lucide-react';
 import { getFeaturedPackages, getAllDestinations } from '../services/api';
 import Loading from '../components/common/Loading';
 import { useCart } from '../context/CartContext';
+import { estimateRange, formatEstimate, packagePriceLabel } from '../utils/tripQuotes';
 
 /* ── Helpers ── */
 function fmt(n) {
@@ -18,29 +17,6 @@ function fmt(n) {
   if (n >= 1000) return '₹' + Math.round(n / 1000) + 'k';
   return '₹' + n;
 }
-
-function useCounter(end, duration = 2000) {
-  const [count, setCount] = useState(0);
-  const ref = useRef(null);
-  const inView = useInView(ref, { once: true });
-  useEffect(() => {
-    if (!inView) return;
-    let start = 0;
-    const step = end / (duration / 16);
-    const timer = setInterval(() => {
-      start += step;
-      if (start >= end) { setCount(end); clearInterval(timer); }
-      else setCount(Math.floor(start));
-    }, 16);
-    return () => clearInterval(timer);
-  }, [inView, end, duration]);
-  return { count, ref };
-}
-
-const POPULAR_CITIES = [
-  'New Delhi', 'Mumbai', 'Bangalore', 'Chennai', 'Kolkata', 'Hyderabad',
-  'Pune', 'Ahmedabad', 'Jaipur', 'Surat', 'Goa', 'Kochi',
-];
 
 const DEST_SUGGESTIONS = [
   'Goa', 'Manali', 'Kashmir', 'Shimla', 'Jaipur', 'Udaipur', 'Jaisalmer',
@@ -59,12 +35,9 @@ function DestCard({ dest }) {
       <div className="absolute bottom-0 left-0 right-0 p-3">
         <div className="font-bold text-white text-sm">{dest.name}</div>
         <div className="text-white/70 text-xs mt-0.5">
-          Starting from {fmt(dest.economyPerNight * 2)}
+          {dest.economyPerNight > 0 ? `From ${fmt(dest.economyPerNight)} a night` : dest.country}
         </div>
       </div>
-      {dest.rating >= 4.8 && (
-        <span className="absolute top-2 left-2 bg-red-500 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-full uppercase">Trending</span>
-      )}
     </Link>
   );
 }
@@ -77,16 +50,12 @@ function FeaturedCard({ pkg }) {
       className="group bg-white rounded-2xl overflow-hidden shadow-card hover:shadow-card-hover transition-all duration-300 border border-surface-100 flex-shrink-0 w-64 md:w-72">
       <div className="relative h-44 overflow-hidden">
         {pkg.isBestSeller && <span className="absolute top-3 left-3 z-10 bg-red-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase">Best Seller</span>}
-        {pkg.category === 'Luxury' && <span className="absolute top-3 left-3 z-10 bg-amber-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase">Popular</span>}
+        {pkg.category === 'Luxury' && <span className="absolute top-3 left-3 z-10 bg-amber-500 text-white text-[10px] font-extrabold px-2 py-0.5 rounded-full uppercase">Luxury</span>}
         <img src={img} alt={pkg.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500" />
       </div>
       <div className="p-4">
         <div className="flex items-start justify-between gap-2 mb-1">
           <h3 className="font-display font-bold text-surface-900 text-sm leading-tight line-clamp-1 group-hover:text-primary-600 transition-colors">{pkg.title}</h3>
-          <div className="flex items-center gap-0.5 shrink-0">
-            <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-            <span className="text-xs font-bold text-amber-700">{pkg.rating?.toFixed(1)}</span>
-          </div>
         </div>
         <div className="text-xs text-surface-400 mb-3 flex items-center gap-2">
           <Clock className="w-3 h-3" />{pkg.duration}D/{Math.max(1, pkg.duration - 1)}N
@@ -94,9 +63,9 @@ function FeaturedCard({ pkg }) {
         </div>
         <div className="flex items-center justify-between">
           <div>
-            <div className="text-[10px] text-surface-400">Starting from</div>
+            <div className="text-[10px] text-surface-400">{pkg.pricingMode === 'quote' ? 'Estimated range' : 'Price'}</div>
             <div className="font-display font-extrabold text-lg text-primary-600 flex items-center">
-              <IndianRupee className="w-4 h-4" />{pkg.price?.toLocaleString('en-IN')}
+              {packagePriceLabel(pkg)}
             </div>
           </div>
           <span className="text-xs font-bold text-primary-600 bg-primary-50 px-3 py-1.5 rounded-xl group-hover:bg-primary-600 group-hover:text-white transition-all">View →</span>
@@ -108,21 +77,14 @@ function FeaturedCard({ pkg }) {
 
 /* ── Hero Search (Holiday Packages tab only) ── */
 function PackagesSearch({ navigate }) {
-  const [from, setFrom] = useState('New Delhi');
   const [to, setTo] = useState('');
-  const [date, setDate] = useState('');
-  const [roomCount, setRoomCount] = useState(1);
-  const [guestCount, setGuestCount] = useState(2);
   const [subTab, setSubTab] = useState('Search');
-  const [showFromDD, setShowFromDD] = useState(false);
   const [showToDD, setShowToDD] = useState(false);
-  const fromRef = useRef(null);
   const toRef = useRef(null);
 
   // Close dropdowns on outside click
   useEffect(() => {
     const handler = (e) => {
-      if (fromRef.current && !fromRef.current.contains(e.target)) setShowFromDD(false);
       if (toRef.current && !toRef.current.contains(e.target)) setShowToDD(false);
     };
     document.addEventListener('mousedown', handler);
@@ -159,26 +121,10 @@ function PackagesSearch({ navigate }) {
       </div>
 
       {/* Fields */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border border-surface-200 rounded-2xl divide-y sm:divide-y-0 sm:divide-x divide-surface-200 mb-5 bg-white overflow-hidden">
-        {/* From */}
-        <div ref={fromRef} className="relative p-4 search-field-box min-w-0 overflow-hidden">
-          <div className="text-[11px] font-bold text-surface-400 uppercase tracking-wider mb-1 truncate">FROM CITY</div>
-          <input value={from} onChange={e => setFrom(e.target.value)} onFocus={() => setShowFromDD(true)}
-            className="w-full font-bold text-surface-800 text-base bg-transparent border-0 p-0 focus:outline-none focus:ring-0 min-w-0" />
-          <div className="text-xs text-surface-400 mt-0.5">India</div>
-          {showFromDD && (
-            <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-surface-200 rounded-xl shadow-xl z-50 max-h-52 overflow-y-auto">
-              {POPULAR_CITIES.filter(c => c.toLowerCase().includes(from.toLowerCase())).map(c => (
-                <button key={c} onClick={() => { setFrom(c); setShowFromDD(false); }}
-                  className="w-full text-left px-4 py-2.5 text-sm hover:bg-surface-50 transition-colors">{c}</button>
-              ))}
-            </div>
-          )}
-        </div>
-
+      <div className="border border-surface-200 rounded-2xl mb-5 bg-white">
         {/* To */}
-        <div ref={toRef} className="relative p-4 search-field-box min-w-0 overflow-hidden">
-          <div className="text-[11px] font-bold text-surface-400 uppercase mb-1 leading-tight truncate">TO CITY/COUNTRY/CATEGORY</div>
+        <div ref={toRef} className="relative p-4 search-field-box min-w-0">
+          <div className="text-[11px] font-bold text-surface-400 uppercase mb-1 leading-tight truncate">WHERE DO YOU WANT TO GO?</div>
           <input value={to} onChange={e => setTo(e.target.value)} onFocus={() => setShowToDD(true)}
             placeholder="Type a destination..."
             className="w-full font-bold text-surface-800 text-base bg-transparent border-0 p-0 focus:outline-none focus:ring-0 placeholder:text-surface-300 placeholder:font-normal" />
@@ -193,53 +139,6 @@ function PackagesSearch({ navigate }) {
           )}
         </div>
 
-        {/* Date */}
-        <div className="relative p-4 min-w-0 overflow-hidden cursor-pointer" onClick={() => document.getElementById('dep-date-input').showPicker?.()  }>
-          <div className="text-[11px] font-bold text-surface-400 uppercase mb-1 leading-tight">DEPARTURE DATE</div>
-          <div className="font-bold text-surface-800 text-base leading-tight truncate">
-            {date ? new Date(date + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : 'Select Date'}
-          </div>
-          <div className="text-xs text-surface-400 mt-0.5">{date ? 'Tap to change' : 'Click to pick'}</div>
-          <input id="dep-date-input" type="date" value={date} onChange={e => setDate(e.target.value)}
-            className="absolute inset-0 opacity-0 w-full h-full cursor-pointer" />
-        </div>
-
-        {/* Rooms */}
-        <div className="p-4 min-w-0">
-          <div className="text-[11px] font-bold text-surface-400 uppercase mb-2 leading-tight">ROOMS & GUESTS</div>
-          {/* Guests row */}
-          <div className="flex items-center justify-between gap-1 mb-1.5">
-            <div className="text-xs font-semibold text-surface-600 shrink-0">
-              <span className="font-bold text-surface-800">{guestCount}</span> Guest{guestCount !== 1 ? 's' : ''}
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button type="button" onClick={() => setGuestCount(v => Math.max(1, v - 1))}
-                className="w-6 h-6 rounded-full bg-surface-100 hover:bg-primary-100 flex items-center justify-center transition-colors">
-                <Minus className="w-3 h-3 text-surface-600" />
-              </button>
-              <button type="button" onClick={() => setGuestCount(v => Math.min(20, v + 1))}
-                className="w-6 h-6 rounded-full bg-surface-100 hover:bg-primary-100 flex items-center justify-center transition-colors">
-                <Plus className="w-3 h-3 text-surface-600" />
-              </button>
-            </div>
-          </div>
-          {/* Rooms row */}
-          <div className="flex items-center justify-between gap-1">
-            <div className="text-xs font-semibold text-surface-600 shrink-0">
-              <span className="font-bold text-surface-800">{roomCount}</span> Room{roomCount !== 1 ? 's' : ''}
-            </div>
-            <div className="flex items-center gap-1 shrink-0">
-              <button type="button" onClick={() => setRoomCount(v => Math.max(1, v - 1))}
-                className="w-6 h-6 rounded-full bg-surface-100 hover:bg-primary-100 flex items-center justify-center transition-colors">
-                <Minus className="w-3 h-3 text-surface-600" />
-              </button>
-              <button type="button" onClick={() => setRoomCount(v => Math.min(8, v + 1))}
-                className="w-6 h-6 rounded-full bg-surface-100 hover:bg-primary-100 flex items-center justify-center transition-colors">
-                <Plus className="w-3 h-3 text-surface-600" />
-              </button>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* CTA */}
@@ -255,7 +154,7 @@ function PackagesSearch({ navigate }) {
 
 /* ── Trip Builder (Customize Trip tab) ── */
 function TripBuilderSearch({ navigate }) {
-  const { cart, addDestination, removeDestination, updateCart, setBudgetTier, setTravelers } = useCart();
+  const { cart, addDestination, removeDestination, updateCart, setBudgetType, setTravelers } = useCart();
   const [destInput, setDestInput] = useState('');
   const [destDays, setDestDays] = useState(3);
   const [showDD, setShowDD] = useState(false);
@@ -268,15 +167,9 @@ function TripBuilderSearch({ navigate }) {
   const filtered = allDests.filter(d => !destInput || d.name.toLowerCase().includes(destInput.toLowerCase())).slice(0, 7);
 
   const TIER_COLORS = { Economy: 'bg-emerald-500', Standard: 'bg-blue-500', Luxury: 'bg-violet-600' };
-  const budgetTier = cart.budgetTier || 'Standard';
 
-  // Live cost calc
-  const TIER_KEY = { Economy: 'economyPerNight', Standard: 'standardPerNight', Luxury: 'luxuryPerNight' };
-  const totalDays = cart.destinations.reduce((s, d) => s + (d.days || 0), 0);
-  const totalCost = cart.destinations.reduce((s, d) => {
-    const perN = d[TIER_KEY[budgetTier]] || d.costPerDay || 5000;
-    return s + perN * (d.days || 1) * cart.numberOfTravelers + (d.transportCharge || 2000) * cart.numberOfTravelers + (d.activitiesCharge || 2000) * cart.numberOfTravelers;
-  }, 0);
+  const totalDays = cart.totalDays;
+  const estimate = cart.totalPrice > 0 ? formatEstimate(estimateRange(cart.totalPrice)) : 'Our team will price this trip';
 
   return (
     <div>
@@ -304,8 +197,8 @@ function TripBuilderSearch({ navigate }) {
           <div className="text-[11px] font-bold text-surface-400 uppercase tracking-wider mb-2">BUDGET TIER</div>
           <div className="flex gap-2">
             {['Economy', 'Standard', 'Luxury'].map(tier => (
-              <button key={tier} onClick={() => setBudgetTier(tier)}
-                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${budgetTier === tier ? TIER_COLORS[tier] + ' text-white border-transparent' : 'border-surface-200 text-surface-500 hover:border-primary-400'}`}>
+              <button key={tier} onClick={() => setBudgetType(tier.toLowerCase())}
+                className={`px-3 py-1.5 rounded-full text-xs font-bold border transition-all ${cart.budgetType === tier.toLowerCase() ? TIER_COLORS[tier] + ' text-white border-transparent' : 'border-surface-200 text-surface-500 hover:border-primary-400'}`}>
                 {tier}
               </button>
             ))}
@@ -336,7 +229,7 @@ function TripBuilderSearch({ navigate }) {
                 </button>
               ))}
               {destInput && filtered.length === 0 && (
-                <button onClick={() => { addDestination({ name: destInput, days: destDays, standardPerNight: 5000, economyPerNight: 2000, luxuryPerNight: 12000, transportCharge: 2000, activitiesCharge: 2000 }); setDestInput(''); setShowDD(false); }}
+                <button onClick={() => { addDestination({ name: destInput.trim(), days: destDays }); setDestInput(''); setShowDD(false); }}
                   className="w-full text-left px-4 py-3 text-sm text-primary-600 font-semibold hover:bg-primary-50">
                   + Add "{destInput}" manually
                 </button>
@@ -358,7 +251,7 @@ function TripBuilderSearch({ navigate }) {
             <span className="font-bold text-surface-500 uppercase tracking-wider flex items-center gap-1.5">
               <ShoppingCart className="w-3.5 h-3.5" /> {cart.destinations.length} stops · {totalDays} nights
             </span>
-            {totalCost > 0 && <span className="font-bold text-primary-600">{fmt(totalCost)} est.</span>}
+            <span className="font-bold text-primary-600">{estimate}</span>
           </div>
           <div className="p-3 flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 px-3 py-1.5 bg-green-50 border border-green-200 rounded-full text-xs font-bold text-green-700">
@@ -404,11 +297,6 @@ export default function Home() {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState('packages');
 
-  const c1 = useCounter(10000);
-  const c2 = useCounter(500);
-  const c3 = useCounter(30);
-  const c4 = useCounter(48);
-
   useEffect(() => {
     Promise.all([
       getFeaturedPackages().then(r => setPackages(Array.isArray(r?.data?.data) ? r.data.data : [])).catch(() => []),
@@ -416,7 +304,6 @@ export default function Home() {
     ]).finally(() => setLoading(false));
   }, []);
 
-  const TRUST_PARTNERS = ['Emirates', 'IndiGo', 'MakeMyTrip', 'Yatra', 'AirAsia', 'Cleartrip'];
 
   return (
     <div className="min-h-screen bg-white">
@@ -443,7 +330,7 @@ export default function Home() {
               </h1>
               <p className="text-white/60 text-sm italic mb-2">with Dreams &amp; Affordability ✨</p>
               <p className="text-white/70 text-lg mb-8 leading-relaxed max-w-md">
-                Curated experiences, unbeatable prices and custom trips made just for you.
+                Ready-made packages and custom trips, planned with you.
               </p>
               <div className="flex flex-col sm:flex-row flex-wrap gap-3 sm:gap-4">
                 <Link to="/packages" className="bg-primary-600 hover:bg-primary-700 text-white font-bold px-8 py-4 rounded-2xl transition-all shadow-xl shadow-primary-900/30 flex items-center gap-2 text-sm">
@@ -456,20 +343,6 @@ export default function Home() {
                 </Link>
               </div>
 
-              {/* Stats */}
-              <div className="flex flex-col sm:flex-row flex-wrap gap-3 sm:gap-4 sm:gap-8 mt-6 sm:mt-10">
-                {[
-                  { ref: c1.ref, count: c1.count, suffix: '+', label: 'Happy Travelers' },
-                  { ref: c2.ref, count: c2.count, suffix: '+', label: 'Tour Packages' },
-                  { ref: c3.ref, count: c3.count, suffix: '+', label: 'Countries' },
-                  { ref: c4.ref, count: c4.count, suffix: '', label: 'Customer Rating', prefix: '' },
-                ].map((s, i) => (
-                  <div key={i} ref={s.ref}>
-                    <div className="font-display font-extrabold text-xl sm:text-2xl text-white">{s.prefix}{s.count.toLocaleString()}{s.suffix}</div>
-                    <div className="text-white/50 text-xs mt-0.5">{s.label}</div>
-                  </div>
-                ))}
-              </div>
             </motion.div>
 
             {/* Right — Search Widget */}
@@ -490,25 +363,14 @@ export default function Home() {
                   ? <PackagesSearch navigate={navigate} />
                   : <TripBuilderSearch navigate={navigate} />
                 }
+                <div className="mt-5 border-t border-surface-100 pt-4 text-center text-sm text-surface-600">
+                  Not sure where to go? <Link to="/find-trip" className="font-bold text-primary-700 hover:underline">Find a trip that fits</Link>
+                </div>
               </div>
             </motion.div>
           </div>
         </div>
       </section>
-
-      {/* ── TRUST PARTNERS ── */}
-      <div className="bg-surface-50 border-y border-surface-100 py-5">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex items-center gap-4 overflow-x-auto">
-            <span className="text-xs font-bold text-surface-400 uppercase tracking-wider whitespace-nowrap shrink-0">Trusted by 500+ Travel Partners</span>
-            <div className="flex gap-8 items-center overflow-x-auto">
-              {TRUST_PARTNERS.map(p => (
-                <span key={p} className="text-surface-400 font-bold text-sm whitespace-nowrap shrink-0 hover:text-surface-600 transition-colors">{p}</span>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
 
       {/* ── POPULAR DESTINATIONS ── */}
       {destinations.length > 0 && (
@@ -517,7 +379,7 @@ export default function Home() {
             <div className="flex items-end justify-between mb-8">
               <div>
                 <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-surface-900">Popular Destinations</h2>
-                <p className="text-surface-400 mt-1 text-sm">Explore handpicked destinations loved by travelers</p>
+                <p className="text-surface-400 mt-1 text-sm">Places you can add to your trip</p>
               </div>
               <Link to="/packages" className="text-primary-600 font-semibold text-sm flex items-center gap-1 hover:gap-2 transition-all">
                 View all destinations <ArrowRight className="w-4 h-4" />
@@ -548,8 +410,7 @@ export default function Home() {
               {packages.map(pkg => <FeaturedCard key={pkg._id} pkg={pkg} />)}
               {packages.length === 0 && (
                 <div className="text-center py-12 w-full text-surface-400">
-                  <p>No packages yet. Run the seed script to populate.</p>
-                  <code className="text-xs bg-surface-100 px-3 py-1 rounded-lg mt-2 inline-block">node src/seedData.js</code>
+                  <p>Our packages are not showing right now. <Link to="/contact" className="font-semibold text-primary-600">Ask us about a trip</Link></p>
                 </div>
               )}
             </div>
@@ -562,14 +423,13 @@ export default function Home() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="text-center mb-12">
             <h2 className="font-display font-extrabold text-2xl sm:text-3xl text-surface-900 mb-3">Why Choose TravelHub?</h2>
-            <p className="text-surface-400 max-w-xl mx-auto">We make every trip stress-free with expert planning, 24/7 support, and the best prices.</p>
+            <p className="text-surface-400 max-w-xl mx-auto">Tell us what you want, and our team plans it with you.</p>
           </div>
-          <div className="grid grid-cols-1 xs:grid-cols-2 md:grid-cols-4 gap-4 sm:gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-6">
             {[
-              { icon: Shield, color: 'bg-blue-50 text-blue-600', title: 'Safe & Secure', desc: '100% secure bookings with full refund protection' },
-              { icon: Award, color: 'bg-amber-50 text-amber-600', title: 'Best Price', desc: 'Price match guarantee on all packages' },
-              { icon: Headphones, color: 'bg-green-50 text-green-600', title: '24/7 Support', desc: 'Expert travel assistance round the clock' },
-              { icon: CreditCard, color: 'bg-violet-50 text-violet-600', title: 'Easy EMI', desc: 'Flexible payment options for every budget' },
+              { icon: Route, color: 'bg-blue-50 text-blue-600', title: 'Your route', desc: 'Pick a package or build your own trip, stop by stop' },
+              { icon: IndianRupee, color: 'bg-amber-50 text-amber-600', title: 'Price before you commit', desc: 'We confirm availability and the final price with you first' },
+              { icon: Headphones, color: 'bg-green-50 text-green-600', title: 'Talk to a person', desc: 'Our team reads every request and replies to you' },
             ].map((f, i) => (
               <motion.div key={i} initial={{ opacity: 0, y: 20 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }} transition={{ delay: i * 0.1 }}
                 className="bg-surface-50 rounded-2xl p-6 text-center hover:shadow-card transition-all">
@@ -588,7 +448,7 @@ export default function Home() {
       <section className="py-16 bg-gradient-to-r from-primary-600 to-primary-800">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
           <h2 className="font-display font-extrabold text-2xl sm:text-3xl md:text-4xl text-white mb-4">Ready to Start Your Adventure?</h2>
-          <p className="text-primary-200 text-lg mb-8">Join 10,000+ travelers who've discovered their dream destinations with us.</p>
+          <p className="text-primary-200 text-lg mb-8">Browse our packages, or tell us about the trip you have in mind.</p>
           <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 justify-center items-center">
             <Link to="/packages" className="bg-white text-primary-700 font-extrabold px-10 py-4 rounded-2xl hover:bg-surface-50 transition-all shadow-xl text-sm">
               Browse Packages

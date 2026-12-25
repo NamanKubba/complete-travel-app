@@ -1,95 +1,38 @@
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
-import xss from 'xss-clean';
 import compression from 'compression';
 import logger from '../utils/logger.js';
 
-// Helmet - Security headers
-export const securityHeaders = helmet({
-  contentSecurityPolicy: {
-    directives: {
-      defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'"],
-      styleSrc: ["'self'", "'unsafe-inline'"],
-      imgSrc: ["'self'", 'data:', 'https:'],
-    },
-  },
-});
+export const securityHeaders = helmet();
+export const compressionMiddleware = compression({ level: 6, threshold: 1024 });
 
-// Rate limiting - General API
-export const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // 100 requests per window
-  message: 'Too many requests from this IP',
-  standardHeaders: true,
-  legacyHeaders: false,
+const limiter = (minutes, limit, message, options = {}) => rateLimit({
+  windowMs: minutes * 60 * 1000, limit, standardHeaders: true, legacyHeaders: false,
   handler: (req, res) => {
-    logger.warn(`Rate limit exceeded for IP: ${req.ip}`);
-    res.status(429).json({ success: false, message: 'Too many requests' });
+    logger.warn(`Rate limit reached on ${req.baseUrl}${req.path}`);
+    res.status(429).json({ success: false, message });
   },
+  ...options,
 });
 
-// Rate limiting - Login attempts
-export const loginLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // 5 login attempts
-  skipSuccessfulRequests: true,
-  message: 'Too many login attempts',
+export const createLimiters = () => ({
+  api: limiter(15, 600, 'Too many requests. Please try again in a few minutes.'),
+  form: limiter(15, 20, 'Too many requests sent. Please try again in 15 minutes.'),
+  login: limiter(15, 10, 'Too many login attempts. Please try again in 15 minutes.', { skipSuccessfulRequests: true }),
+  code: limiter(15, 20, 'Too many attempts. Please try again in 15 minutes.'),
 });
 
-// Rate limiting - Price calculation (expensive operation)
-export const priceCalcLimiter = rateLimit({
-  windowMs: 60 * 1000, // 1 minute
-  max: 20,
-  message: 'Too many price calculations',
-});
-
-// XSS Protection
-export const xssProtection = xss();
-
-// Compression
-export const compressionMiddleware = compression({
-  level: 6,
-  threshold: 1024,
-});
-
-// Request logging
 export const requestLogger = (req, res, next) => {
   const start = Date.now();
-  
-  res.on('finish', () => {
-    const duration = Date.now() - start;
-    logger.info({
-      method: req.method,
-      path: req.path,
-      status: res.statusCode,
-      duration: `${duration}ms`,
-      ip: req.ip,
-    });
-  });
-  
+  res.on('finish', () => logger.info({
+    message: `${req.method} ${req.path} ${res.statusCode}`, duration: `${Date.now() - start}ms`,
+  }));
   next();
 };
 
-// Error logging
-export const errorLogger = (err, req, res, next) => {
-  logger.error({
-    message: err.message,
-    stack: err.stack,
-    method: req.method,
-    path: req.path,
-    ip: req.ip,
-  });
+export const errorLogger = (err, req, _res, next) => {
+  if ((err.statusCode || err.status || 500) >= 500) {
+    logger.error({ message: err.message, stack: err.stack, method: req.method, path: req.path });
+  }
   next(err);
-};
-
-export default {
-  securityHeaders,
-  apiLimiter,
-  loginLimiter,
-  priceCalcLimiter,
-  xssProtection,
-  compressionMiddleware,
-  requestLogger,
-  errorLogger,
 };

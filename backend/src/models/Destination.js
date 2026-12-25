@@ -62,7 +62,6 @@ const destinationSchema = new mongoose.Schema(
     },
     rating: {
       type: Number,
-      default: 4.5,
     },
     highlights: [String],
     activities: [String],
@@ -77,11 +76,10 @@ const destinationSchema = new mongoose.Schema(
 );
 
 // Sync legacy fields from pricing engine fields
-destinationSchema.pre('save', function (next) {
+destinationSchema.pre('save', function () {
   this.minPrice = this.economyPerNight;
   this.maxPrice = this.luxuryPerNight;
   this.avgPrice = this.standardPerNight;
-  next();
 });
 
 const Destination = mongoose.model('Destination', destinationSchema);

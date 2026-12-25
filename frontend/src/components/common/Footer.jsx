@@ -1,6 +1,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { MapPin, Mail, Phone, ArrowRight, Plane, Heart } from 'lucide-react';
+import { MapPin, Mail, Phone, ArrowRight, Heart } from 'lucide-react';
+import { contact } from '../../config/contact';
 
 export default function Footer() {
   const currentYear = new Date().getFullYear();
@@ -30,22 +31,9 @@ export default function Footer() {
               </span>
             </Link>
             <p className="text-surface-400 text-sm mt-5 leading-relaxed max-w-sm">
-              Crafting extraordinary travel experiences for over a decade. From luxury escapes to adventure expeditions, we make every journey unforgettable.
+              Ready-made packages and custom trips, planned with you.
             </p>
 
-            {/* Social Icons */}
-            <div className="flex gap-3 mt-6">
-              {['FB', 'TW', 'IG', 'YT'].map((social) => (
-                <a
-                  key={social}
-                  href="#"
-                  className="w-10 h-10 rounded-xl bg-surface-800/80 hover:bg-primary-600 flex items-center justify-center transition-all duration-300 text-xs text-surface-300 hover:text-white hover:shadow-lg hover:shadow-primary-600/20 hover:-translate-y-0.5"
-                  aria-label={social}
-                >
-                  {social}
-                </a>
-              ))}
-            </div>
           </div>
 
           {/* Quick Links */}
@@ -110,49 +98,22 @@ export default function Footer() {
               Get In Touch
             </h4>
 
-            <div className="space-y-4 mb-8">
-              <p className="text-surface-400 text-sm flex items-center gap-3">
-                <span className="w-9 h-9 rounded-lg bg-surface-800/80 flex items-center justify-center shrink-0">
-                  <Mail className="w-4 h-4 text-primary-400" />
-                </span>
-                info@travelhub.com
-              </p>
-              <p className="text-surface-400 text-sm flex items-center gap-3">
-                <span className="w-9 h-9 rounded-lg bg-surface-800/80 flex items-center justify-center shrink-0">
-                  <Phone className="w-4 h-4 text-primary-400" />
-                </span>
-                +1 (555) 123-4567
-              </p>
-              <p className="text-surface-400 text-sm flex items-center gap-3">
-                <span className="w-9 h-9 rounded-lg bg-surface-800/80 flex items-center justify-center shrink-0">
-                  <MapPin className="w-4 h-4 text-primary-400" />
-                </span>
-                123 Travel Street, NYC
-              </p>
-            </div>
-
-            {/* Newsletter */}
-            <div className="bg-surface-900/50 rounded-2xl p-5 border border-surface-800/50">
-              <p className="font-display font-semibold text-sm text-white mb-1">
-                Subscribe to Newsletter
-              </p>
-              <p className="text-surface-500 text-xs mb-4">
-                Get exclusive deals & travel inspiration
-              </p>
-              <form className="flex gap-2" onSubmit={(e) => e.preventDefault()}>
-                <input
-                  type="email"
-                  placeholder="Your email"
-                  className="flex-1 bg-surface-800 border border-surface-700 rounded-xl px-4 py-3 text-white placeholder-surface-500 focus:outline-none focus:ring-2 focus:ring-primary-500 focus:border-transparent text-sm"
-                  required
-                />
-                <button
-                  type="submit"
-                  className="bg-primary-600 hover:bg-primary-700 text-white px-5 py-3 rounded-xl font-semibold transition-all duration-300 shadow-lg shadow-primary-600/20 text-sm shrink-0 hover:shadow-primary-600/30"
-                >
-                  Join
-                </button>
-              </form>
+            <div className="space-y-4">
+              {[
+                { icon: Mail, value: contact.email, href: `mailto:${contact.email}` },
+                { icon: Phone, value: contact.phone, href: `tel:${contact.phone.replace(/[^+\d]/g, '')}` },
+                { icon: MapPin, value: contact.address },
+              ].filter((entry) => entry.value).map(({ icon: Icon, value, href }) => (
+                <p key={value} className="text-surface-400 text-sm flex items-center gap-3">
+                  <span className="w-9 h-9 rounded-lg bg-surface-800/80 flex items-center justify-center shrink-0">
+                    <Icon className="w-4 h-4 text-primary-400" />
+                  </span>
+                  {href ? <a href={href} className="hover:text-white">{value}</a> : value}
+                </p>
+              ))}
+              <Link to="/contact" className="inline-flex items-center gap-2 text-sm font-semibold text-white hover:underline">
+                Send us a message <ArrowRight className="w-4 h-4" />
+              </Link>
             </div>
           </div>
         </div>

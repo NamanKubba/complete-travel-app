@@ -1,166 +1,132 @@
 import nodemailer from 'nodemailer';
-import logger from '../utils/logger.js';
+import logger from './logger.js';
+import { estimateRange } from './pricing.js';
 
+const BRAND = 'TravelHub';
 let transporter = null;
 
 const getTransporter = () => {
   if (transporter) return transporter;
-
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASSWORD ||
-      process.env.EMAIL_USER === 'your-email@gmail.com') {
-    logger.warn('Email service not configured — emails will be skipped');
-    return null;
-  }
-
+  const { EMAIL_USER, EMAIL_PASSWORD, EMAIL_SERVICE } = process.env;
+  if (!EMAIL_USER || !EMAIL_PASSWORD || /^your-.*@gmail\.com$/.test(EMAIL_USER)) return null;
   transporter = nodemailer.createTransport({
-    service: process.env.EMAIL_SERVICE || 'gmail',
-    auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASSWORD,
-    },
+    service: EMAIL_SERVICE || 'gmail',
+    auth: { user: EMAIL_USER, pass: EMAIL_PASSWORD },
+    connectionTimeout: 8000, greetingTimeout: 8000, socketTimeout: 8000,
   });
   return transporter;
 };
 
-const send = async (options) => {
-  const t = getTransporter();
-  if (!t) return; // graceful no-op when email not configured
+// Lets the tests capture mail instead of sending it.
+export const setTransporter = (value) => { transporter = value; };
+
+// Never throws. Returns 'sent', 'failed' or 'skipped' so the result can be saved and shown to staff.
+const send = async ({ to, subject, html, text }) => {
+  const mailer = getTransporter();
+  if (!mailer || !to) {
+    logger.warn('Email skipped because email settings are missing');
+    return 'skipped';
+  }
   try {
-    await t.sendMail({ from: `"TravelHub Travel" <${process.env.EMAIL_USER}>`, ...options });
-    logger.info(`Email sent to ${options.to} — "${options.subject}"`);
-  } catch (err) {
-    logger.error(`Email send error: ${err.message}`);
-    // Never throw — email failure should not break the API response
+    await mailer.sendMail({
+      from: { name: BRAND, address: process.env.EMAIL_USER }, to,
+      subject: subject.replace(/[\r\n]+/g, ' '), html, text,
+    });
+    return 'sent';
+  } catch (error) {
+    logger.error(`Email failed: ${error.message}`);
+    return 'failed';
   }
 };
 
-/* ── Booking confirmation to customer ── */
-export const sendBookingConfirmation = async (booking) => {
-  await send({
-    to: booking.customerEmail,
-    subject: `Booking Confirmed ✅ — ${booking.packageTitle}`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
-        <h2 style="color:#16a34a">Booking Confirmed!</h2>
-        <p>Hi <strong>${booking.customerName}</strong>,</p>
-        <p>Your booking has been received. Here's your summary:</p>
-        <table style="width:100%;border-collapse:collapse">
-          <tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Package</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${booking.packageTitle}</td></tr>
-          <tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Travel Date</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${new Date(booking.travelDate).toDateString()}</td></tr>
-          <tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Travelers</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${booking.numberOfTravelers}</td></tr>
-          <tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Total Price</strong></td><td style="padding:8px;border:1px solid #e5e7eb"><strong>$${booking.totalPrice}</strong></td></tr>
-          ${booking.specialRequests ? `<tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>Special Requests</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${booking.specialRequests}</td></tr>` : ''}
-        </table>
-        <p style="margin-top:20px">Our team will be in touch within 24 hours. Thank you for choosing TravelHub!</p>
-      </div>
-    `,
+export const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (character) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+})[character]);
+const lines = (value) => escapeHtml(value).replace(/\n/g, '<br>');
+const rupees = (amount) => `₹${Number(amount).toLocaleString('en-IN')}`;
+const day = (value) => new Date(value).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const rows = (entries) => `<table style="border-collapse:collapse">${entries
+  .filter(([, value]) => value !== undefined && value !== null && value !== '')
+  .map(([label, value]) => `<tr><td style="padding:8px;border:1px solid #e5e7eb"><strong>${label}</strong></td><td style="padding:8px;border:1px solid #e5e7eb">${lines(value)}</td></tr>`)
+  .join('')}</table>`;
+const page = (heading, body) => `<div style="font-family:Arial,sans-serif;max-width:600px;margin:auto"><h2>${heading}</h2>${body}</div>`;
+
+export const sendCodeEmail = (to, name, code, reason) => {
+  if (!getTransporter() && process.env.NODE_ENV === 'development') {
+    console.log(`Development only. Code for ${to}: ${code}`);
+  }
+  return send({
+    to,
+    subject: `Your ${BRAND} code`,
+    html: page(`Your ${BRAND} code`, `<p>Hi ${escapeHtml(name)},</p><p>Use this code to ${reason}:</p>
+      <p style="font-size:36px;font-weight:bold;letter-spacing:8px">${code}</p>
+      <p>It expires in 10 minutes. If you did not ask for it, ignore this email.</p>`),
+    text: `Your ${BRAND} code is ${code}. It expires in 10 minutes.`,
   });
 };
 
-/* ── Booking alert to admin ── */
-export const sendBookingAdminAlert = async (booking) => {
-  await send({
-    to: process.env.ADMIN_EMAIL,
-    subject: `🆕 New Booking — ${booking.packageTitle}`,
-    html: `
-      <h2>New Booking Received</h2>
-      <p><strong>Customer:</strong> ${booking.customerName} (${booking.customerEmail})</p>
-      <p><strong>Phone:</strong> ${booking.customerPhone}</p>
-      <p><strong>Package:</strong> ${booking.packageTitle}</p>
-      <p><strong>Date:</strong> ${new Date(booking.travelDate).toDateString()}</p>
-      <p><strong>Travelers:</strong> ${booking.numberOfTravelers}</p>
-      <p><strong>Total Price:</strong> $${booking.totalPrice}</p>
-      ${booking.specialRequests ? `<p><strong>Requests:</strong> ${booking.specialRequests}</p>` : ''}
-    `,
-  });
+const bookingRows = (booking) => [
+  ['Reference', booking._id], ['Package', booking.packageTitle], ['Travel date', day(booking.travelDate)],
+  ['Travelers', booking.numberOfTravelers], ['Total price', rupees(booking.totalPrice)],
+  ['Special requests', booking.specialRequests],
+];
+
+export const sendBookingReceived = (booking) => send({
+  to: booking.customerEmail,
+  subject: `We received your booking request: ${booking.packageTitle}`,
+  html: page('Request received', `<p>Hi ${escapeHtml(booking.customerName)},</p>
+    <p>We have your request. It is <strong>not confirmed yet</strong>. Our team will check availability and contact you.</p>
+    ${rows(bookingRows(booking))}`),
+});
+
+export const sendBookingConfirmed = (booking) => send({
+  to: booking.customerEmail,
+  subject: `Booking confirmed: ${booking.packageTitle}`,
+  html: page('Your booking is confirmed', `<p>Hi ${escapeHtml(booking.customerName)},</p>${rows(bookingRows(booking))}`),
+});
+
+export const sendBookingAdminAlert = (booking) => send({
+  to: process.env.ADMIN_EMAIL,
+  subject: `New booking request: ${booking.packageTitle}`,
+  html: page('New booking request', rows([
+    ['Customer', booking.customerName], ['Email', booking.customerEmail], ['Phone', booking.customerPhone],
+    ...bookingRows(booking),
+  ])),
+});
+
+const estimateLabel = ({ shownEstimate, packageId, totalPrice }) => {
+  if (shownEstimate?.min != null && shownEstimate?.max != null) return `${rupees(shownEstimate.min)} to ${rupees(shownEstimate.max)}`;
+  if (!packageId && totalPrice > 0) {
+    const range = estimateRange(totalPrice);
+    return `${rupees(range.min)} to ${rupees(range.max)}`;
+  }
+  return `To be confirmed by ${BRAND}`;
 };
+const stopList = (trip) => trip.destinations.map((stop) => `${stop.name}, ${stop.days} ${trip.packageId ? 'days' : 'nights'}`).join('\n');
 
-/* ── Custom package submitted — notify admin ── */
-export const sendCustomPackageNotification = async (customPackage) => {
-  const destList = customPackage.destinations
-    .map((d) => `<li>${d.name} — ${d.days} days @ $${d.costPerDay}/day</li>`)
-    .join('');
+export const sendCustomPackageNotification = (trip) => send({
+  to: process.env.ADMIN_EMAIL,
+  subject: `New trip request: ${trip.title}`,
+  html: page('New trip request', rows([
+    ['Customer', trip.customerName], ['Email', trip.customerEmail], ['Phone', trip.customerPhone],
+    ['Departure', trip.origin], ['Destinations', stopList(trip)], ['Travelers', trip.numberOfTravelers],
+    ['Start', trip.startDate && day(trip.startDate)], ['Estimate', estimateLabel(trip)],
+    ['Special requests', trip.specialRequests],
+  ])),
+});
 
-  await send({
-    to: process.env.ADMIN_EMAIL,
-    subject: `🗺️ New Custom Trip Request — ${customPackage.title}`,
-    html: `
-      <h2>New Custom Trip Request</h2>
-      ${customPackage.customerName ? `<p><strong>From:</strong> ${customPackage.customerName} (${customPackage.customerEmail})</p>` : ''}
-      ${customPackage.customerPhone ? `<p><strong>Phone:</strong> ${customPackage.customerPhone}</p>` : ''}
-      <p><strong>Title:</strong> ${customPackage.title}</p>
-      <p><strong>Destinations:</strong></p><ul>${destList}</ul>
-      <p><strong>Travelers:</strong> ${customPackage.numberOfTravelers}</p>
-      <p><strong>Total Days:</strong> ${customPackage.totalDays}</p>
-      <p><strong>Estimated Price:</strong> $${customPackage.totalPrice}</p>
-      ${customPackage.startDate ? `<p><strong>Start:</strong> ${new Date(customPackage.startDate).toDateString()}</p>` : ''}
-      ${customPackage.specialRequests ? `<p><strong>Special Requests:</strong> ${customPackage.specialRequests}</p>` : ''}
-    `,
-  });
-};
+export const sendCustomPackageAck = (trip) => (trip.customerEmail ? send({
+  to: trip.customerEmail,
+  subject: 'We received your trip request',
+  html: page('Trip request received', `<p>Hi ${escapeHtml(trip.customerName)},</p>
+    <p>Our team will review your request and contact you with what is included and the final price.</p>
+    ${rows([['Destinations', stopList(trip)], ['Travelers', trip.numberOfTravelers], ['Estimate', estimateLabel(trip)]])}`),
+}) : 'skipped');
 
-/* ── Custom package acknowledgment to customer ── */
-export const sendCustomPackageAck = async (customPackage) => {
-  if (!customPackage.customerEmail) return;
-  const destNames = customPackage.destinations.map((d) => d.name).join(', ');
-  await send({
-    to: customPackage.customerEmail,
-    subject: `We got your custom trip request! ✈️`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto">
-        <h2 style="color:#7c3aed">Custom Trip Received!</h2>
-        <p>Hi ${customPackage.customerName || 'Traveler'},</p>
-        <p>We've received your custom trip request for <strong>${destNames}</strong>.</p>
-        <p>Our team will review it and reach out within 24 hours with a personalised quote.</p>
-        <p><strong>Trip Summary:</strong></p>
-        <ul>
-          ${customPackage.destinations.map((d) => `<li>${d.name} — ${d.days} days</li>`).join('')}
-        </ul>
-        <p><strong>Estimated Total: $${customPackage.totalPrice}</strong></p>
-        <p>Thank you for choosing TravelHub! 🌍</p>
-      </div>
-    `,
-  });
-};
-
-/* ── Contact form admin notification ── */
-export const sendContactNotification = async ({ name, email, phone, message }) => {
-  await send({
-    to: process.env.ADMIN_EMAIL,
-    subject: `📬 New Contact Form — ${name}`,
-    html: `
-      <h2>New Contact Form Submission</h2>
-      <p><strong>Name:</strong> ${name}</p>
-      <p><strong>Email:</strong> ${email}</p>
-      ${phone ? `<p><strong>Phone:</strong> ${phone}</p>` : ''}
-      <p><strong>Message:</strong></p>
-      <p>${message.replace(/\n/g, '<br>')}</p>
-    `,
-  });
-};
-
-/* ── Password reset ── */
-export const sendPasswordReset = async (email, resetToken) => {
-  const resetLink = `${process.env.FRONTEND_URL?.split(',')[0]}/reset-password?token=${resetToken}`;
-  await send({
-    to: email,
-    subject: 'Password Reset — TravelHub',
-    html: `
-      <h2>Password Reset Request</h2>
-      <p><a href="${resetLink}" style="background:#7c3aed;color:#fff;padding:12px 24px;border-radius:8px;text-decoration:none">Reset Password</a></p>
-      <p>Link expires in 1 hour. If you didn't request this, ignore this email.</p>
-    `,
-  });
-};
-
-export const initEmailService = getTransporter; // kept for backward compat
-
-export default {
-  initEmailService,
-  sendBookingConfirmation,
-  sendBookingAdminAlert,
-  sendCustomPackageNotification,
-  sendCustomPackageAck,
-  sendContactNotification,
-  sendPasswordReset,
-};
+export const sendContactNotification = (message) => send({
+  to: process.env.ADMIN_EMAIL,
+  subject: `New contact message from ${message.name}`,
+  html: page('New contact message', rows([
+    ['Name', message.name], ['Email', message.email], ['Phone', message.phone], ['Message', message.message],
+  ])),
+});

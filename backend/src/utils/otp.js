@@ -1,76 +1,66 @@
-import logger from './logger.js';
+import { createHmac, randomInt, timingSafeEqual } from 'node:crypto';
+import VerificationCode from '../models/VerificationCode.js';
+import { httpError } from './input.js';
 
-const otpStore = new Map();
+const MINUTE = 60 * 1000;
+const MAX_ATTEMPTS = 5;
+const MAX_SENDS_PER_HOUR = 5;
+const invalidCode = () => httpError(400, 'That code is wrong or has expired. Please request a new code.');
 
-export const generateOTP = () =>
-  Math.floor(100000 + Math.random() * 900000).toString();
+const hashCode = (purpose, email, code) =>
+  createHmac('sha256', process.env.JWT_SECRET).update(`${purpose}:${email}:${code}`).digest('hex');
 
-export const storeOTP = (email, data) => {
-  otpStore.set(email.toLowerCase(), {
-    ...data,
-    expires: Date.now() + 10 * 60 * 1000, // 10 min
-  });
-};
-
-export const verifyOTP = (email, otp) => {
-  const entry = otpStore.get(email.toLowerCase());
-  if (!entry)              return { valid: false, message: 'OTP not found. Please request a new code.' };
-  if (Date.now() > entry.expires) {
-    otpStore.delete(email.toLowerCase());
-    return { valid: false, message: 'OTP expired. Please request a new code.' };
+// Creates a new code and replaces the old one. Returns the code to be emailed.
+export async function issueCode(purpose, email, pending) {
+  const now = Date.now();
+  const existing = await VerificationCode.findOne({ purpose, email });
+  const sameWindow = existing && now - existing.windowStartedAt.getTime() < 60 * MINUTE;
+  if (existing && now - existing.lastSentAt.getTime() < 25 * 1000) {
+    throw httpError(429, 'Please wait a moment before requesting another code.');
   }
-  if (entry.otp !== otp.toString()) return { valid: false, message: 'Invalid OTP. Please try again.' };
-  otpStore.delete(email.toLowerCase());
-  return { valid: true, data: entry };
-};
-
-export const sendOTPEmail = async (email, name, otp) => {
-  const user = process.env.EMAIL_USER;
-  const pass = process.env.EMAIL_PASSWORD;
-
-  // If email not configured — log OTP to console so dev can test
-  if (!user || user === 'your-gmail@gmail.com' || !pass) {
-    logger.warn(`⚠️  Email not configured. OTP for ${email} is: ${otp}`);
-    console.log(`\n🔐 OTP for ${email}: ${otp}\n`);
-    return;
+  if (sameWindow && existing.sends >= MAX_SENDS_PER_HOUR) {
+    throw httpError(429, 'Too many codes requested. Please try again in an hour.');
   }
 
+  const code = randomInt(100000, 1000000).toString();
+  const windowStartedAt = sameWindow ? existing.windowStartedAt : new Date(now);
+  const values = {
+    codeHash: hashCode(purpose, email, code),
+    attempts: 0,
+    sends: sameWindow ? existing.sends + 1 : 1,
+    windowStartedAt,
+    lastSentAt: new Date(now),
+    expiresAt: new Date(now + 10 * MINUTE),
+    purgeAt: new Date(now + 60 * MINUTE),
+    ...(pending && { pending }),
+  };
   try {
-    const nodemailer = (await import('nodemailer')).default;
-
-    const transporter = nodemailer.createTransport({
-      host: 'smtp.gmail.com',
-      port: 587,
-      secure: false, // TLS
-      auth: { user, pass },
-      tls: { rejectUnauthorized: false },
-    });
-
-    // Verify connection first
-    await transporter.verify();
-
-    await transporter.sendMail({
-      from: `"TravelHub" <${user}>`,
-      to: email,
-      subject: `${otp} is your TravelHub verification code`,
-      html: `
-        <div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:32px;background:#f8fafc;border-radius:16px">
-          <h2 style="color:#1e3a5f;margin-bottom:8px">Welcome to TravelHub, ${name}! ✈️</h2>
-          <p style="color:#64748b;font-size:15px">Use the code below to verify your account:</p>
-          <div style="background:#fff;border:2px solid #e2e8f0;border-radius:12px;padding:24px;text-align:center;margin:24px 0">
-            <p style="font-size:40px;font-weight:900;letter-spacing:12px;color:#1e3a5f;margin:0">${otp}</p>
-          </div>
-          <p style="color:#94a3b8;font-size:13px">This code expires in <strong>10 minutes</strong>.</p>
-          <p style="color:#94a3b8;font-size:13px">If you didn't request this, ignore this email.</p>
-        </div>
-      `,
-      text: `Your TravelHub verification code is: ${otp}\nExpires in 10 minutes.`,
-    });
-
-    logger.info(`✅ OTP sent to ${email}`);
-  } catch (err) {
-    logger.error(`❌ OTP email failed for ${email}: ${err.message}`);
-    // Log OTP to console as fallback so user isn't stuck
-    console.log(`\n🔐 OTP email failed. OTP for ${email} is: ${otp}\n`);
+    if (existing) {
+      // Matching on lastSentAt stops two requests at once from both sending.
+      const updated = await VerificationCode.updateOne({ _id: existing._id, lastSentAt: existing.lastSentAt }, { $set: values });
+      if (!updated.modifiedCount) throw httpError(429, 'Please wait a moment before requesting another code.');
+    } else {
+      await VerificationCode.create({ purpose, email, ...values });
+    }
+  } catch (error) {
+    if (error.code === 11000) throw httpError(429, 'Please wait a moment before requesting another code.');
+    throw error;
   }
-};
+  return code;
+}
+
+export const findPending = (purpose, email) => VerificationCode.findOne({ purpose, email });
+
+// A code works once and is cancelled after five wrong tries.
+export async function consumeCode(purpose, email, code) {
+  if (!email || typeof code !== 'string' || !/^\d{6}$/.test(code)) throw invalidCode();
+  const entry = await VerificationCode.findOneAndUpdate(
+    { purpose, email, expiresAt: { $gt: new Date() }, attempts: { $lt: MAX_ATTEMPTS } },
+    { $inc: { attempts: 1 } },
+  );
+  const expected = entry && Buffer.from(entry.codeHash, 'hex');
+  if (!entry || !timingSafeEqual(expected, Buffer.from(hashCode(purpose, email, code), 'hex'))) throw invalidCode();
+  const removed = await VerificationCode.deleteOne({ _id: entry._id, codeHash: entry.codeHash });
+  if (!removed.deletedCount) throw invalidCode();
+  return entry.pending;
+}

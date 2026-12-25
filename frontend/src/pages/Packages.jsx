@@ -2,10 +2,11 @@ import React, { useState, useEffect } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { getPackages } from '../services/api';
+import { packagePriceLabel } from '../utils/tripQuotes';
 import Loading from '../components/common/Loading';
 import {
-  Search, SlidersHorizontal, Star, Clock, Users, MapPin,
-  Heart, ChevronDown, X, Plane, Hotel, Utensils, Camera,
+  Search, SlidersHorizontal, Clock, Users, MapPin,
+  ChevronDown, X, Plane, Hotel, Utensils,
   IndianRupee, Filter, Sparkles, Compass
 } from 'lucide-react';
 
@@ -59,21 +60,18 @@ const COLLAGE_IMAGES = [
 ];
 
 const SORT_OPTIONS = [
-  { value: '-rating', label: 'Popular' },
+  { value: '-createdAt', label: 'Newest' },
   { value: 'price',   label: 'Price: Low → High' },
   { value: '-price',  label: 'Price: High → Low' },
-  { value: '-createdAt', label: 'Newest' },
 ];
 
 function PackageCard({ pkg }) {
-  const [liked, setLiked] = useState(false);
   const img = pkg.images?.[0] || 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=600&q=80';
 
   const inclusions = [
     pkg.includesAccommodation && { icon: Hotel, label: 'Hotel' },
-    { icon: Plane, label: 'Flights' },
+    pkg.includesFlights && { icon: Plane, label: 'Flights' },
     pkg.includesFood && { icon: Utensils, label: pkg.includesFood === 'breakfast' ? 'Breakfast' : 'Meals' },
-    { icon: Camera, label: 'Sightseeing' },
   ].filter(Boolean);
 
   return (
@@ -98,12 +96,6 @@ function PackageCard({ pkg }) {
               <Sparkles className="w-3 h-3" /> Premium
             </span>
           )}
-          <button 
-            onClick={e => { e.preventDefault(); e.stopPropagation(); setLiked(l => !l); }}
-            className="absolute top-4 right-4 z-10 w-9 h-9 rounded-full bg-white/95 backdrop-blur flex items-center justify-center shadow-md hover:scale-110 transition-transform active:scale-95"
-          >
-            <Heart className={`w-4 h-4 transition-colors ${liked ? 'fill-red-500 text-red-500' : 'text-surface-600'}`} />
-          </button>
           <img src={img} alt={pkg.title} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-700 ease-out" />
           
           {/* Destination Badge Overlay */}
@@ -119,10 +111,6 @@ function PackageCard({ pkg }) {
               <h3 className="font-display font-bold text-surface-900 text-lg leading-snug group-hover:text-primary-600 transition-colors line-clamp-1">
                 {pkg.title}
               </h3>
-              <div className="flex items-center gap-1 bg-amber-50 border border-amber-100 px-2 py-0.5 rounded-full shrink-0">
-                <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
-                <span className="text-xs font-extrabold text-amber-700">{(pkg.rating || 4.8).toFixed(1)}</span>
-              </div>
             </div>
 
             <div className="flex items-center gap-3 text-xs text-surface-400 mb-4 font-semibold">
@@ -150,10 +138,9 @@ function PackageCard({ pkg }) {
           {/* Footer Pricing & CTA */}
           <div className="flex items-center justify-between mt-auto pt-4 border-t border-surface-100">
             <div>
-              <p className="text-[10px] text-surface-400 font-bold uppercase tracking-wider">Estimated Budget</p>
+              <p className="text-[10px] text-surface-400 font-bold uppercase tracking-wider">{pkg.pricingMode === 'quote' ? 'Estimated range' : 'Price'}</p>
               <div className="font-display font-extrabold text-xl text-surface-900 flex items-baseline gap-0.5 mt-0.5">
-                <span>₹{pkg.price?.toLocaleString('en-IN')}</span>
-                <span className="text-[10px] font-medium text-surface-400 lowercase ml-1">/person</span>
+                <span>{packagePriceLabel(pkg)}</span>
               </div>
             </div>
             
@@ -174,13 +161,15 @@ export default function Packages() {
 
   const [search, setSearch]     = useState(searchParams.get('search') || '');
   const [category, setCategory] = useState(searchParams.get('category') || '');
-  const [sortBy, setSortBy]     = useState('-rating');
+  const [sortBy, setSortBy]     = useState('-createdAt');
   const [budget, setBudget]     = useState('');
   const [duration, setDuration] = useState('');
   const [difficulty, setDifficulty] = useState('');
   const [page, setPage]         = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [total, setTotal]       = useState(0);
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry]       = useState(0);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
 
   // Collapsible filter sections (desktop sidebar)
@@ -194,8 +183,17 @@ export default function Packages() {
     setExpandedFilters(prev => ({ ...prev, [section]: !prev[section] }));
   };
 
+  // Follows category and search links used while this page is already open.
   useEffect(() => {
+    setSearch(searchParams.get('search') || '');
+    setCategory(searchParams.get('category') || '');
+    setPage(1);
+  }, [searchParams]);
+
+  useEffect(() => {
+    let current = true;
     const fetch = async () => {
+      setLoadError(false);
       setLoading(true);
       try {
         const params = { page, limit: 12, sortBy };
@@ -213,17 +211,20 @@ export default function Packages() {
           params.maxDuration = max;
         }
         const res = await getPackages(params);
+        if (!current) return;
         setPackages(res.data.data || []);
         setTotalPages(res.data.pages || 1);
         setTotal(res.data.total || 0);
       } catch (e) {
         console.error(e);
+        if (current) setLoadError(true);
       } finally {
-        setLoading(false);
+        if (current) setLoading(false);
       }
     };
-    fetch();
-  }, [search, category, sortBy, budget, duration, difficulty, page]);
+    const timer = setTimeout(fetch, 250);
+    return () => { current = false; clearTimeout(timer); };
+  }, [search, category, sortBy, budget, duration, difficulty, page, retry]);
 
   const clearFilters = () => { 
     setCategory(''); 
@@ -390,7 +391,7 @@ export default function Packages() {
               transition={{ duration: 0.5, delay: 0.2 }}
               className="text-primary-200 text-xs sm:text-sm max-w-lg font-medium"
             >
-              Handpicked travel experiences crafted by local experts to let you explore the world effortlessly.
+              Handpicked travel experiences for trips in India and around the world.
             </motion.p>
 
             {/* Premium Single Search Bar */}
@@ -495,7 +496,7 @@ export default function Packages() {
                   </span>
                 )}
               </div>
-              <SidebarFilters />
+              {SidebarFilters()}
             </div>
           </aside>
 
@@ -538,6 +539,11 @@ export default function Packages() {
             {/* Packages Cards Grid */}
             {loading ? (
               <div className="py-24"><Loading /></div>
+            ) : loadError ? (
+              <div role="alert" className="text-center py-20 bg-white rounded-3xl border border-surface-200 px-4">
+                <h3 className="text-surface-900 text-lg font-bold mb-4">We could not load the packages</h3>
+                <button onClick={() => setRetry((n) => n + 1)} className="bg-primary-600 text-white px-6 py-2.5 rounded-xl font-bold text-sm">Try again</button>
+              </div>
             ) : packages.length === 0 ? (
               <div className="text-center py-20 bg-white rounded-3xl border border-surface-200 shadow-sm max-w-2xl mx-auto px-4">
                 <span className="text-5xl block mb-4">🏜️</span>
@@ -630,7 +636,7 @@ export default function Packages() {
 
               {/* Reuse sidebar filters directly */}
               <div className="pb-8">
-                <SidebarFilters />
+                {SidebarFilters()}
               </div>
             </motion.div>
           </div>

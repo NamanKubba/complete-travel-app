@@ -1,15 +1,10 @@
 import express from 'express';
-import {
-  getAllTripThemes,
-  getTripThemeById,
-  createTripTheme,
-} from '../controllers/tripThemeController.js';
+import { createTripTheme, getAllTripThemes, getTripThemeById } from '../controllers/tripThemeController.js';
 import { protect } from '../middleware/auth.js';
+import { requireStaff } from '../middleware/staff.js';
+import { asyncHandler as run } from '../utils/input.js';
 
-const router = express.Router();
-
-router.get('/', getAllTripThemes);
-router.get('/:id', getTripThemeById);
-router.post('/', protect, createTripTheme);
-
-export default router;
+export default () => express.Router()
+  .get('/', run(getAllTripThemes))
+  .get('/:id', run(getTripThemeById))
+  .post('/', protect, requireStaff, run(createTripTheme));

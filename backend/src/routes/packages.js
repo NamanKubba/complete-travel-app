@@ -1,21 +1,21 @@
 import express from 'express';
 import {
-  getAllPackages, getPackageById, createPackage,
-  updatePackage, deletePackage, getPackagesByCategory, getFeaturedPackages,
+  createPackage, deletePackage, getAllPackages, getDiscoveryPackages, getFeaturedPackages, getPackageById,
+  getPackagesByCategory, getRecommendations, updatePackage,
 } from '../controllers/packageController.js';
 import { protect } from '../middleware/auth.js';
+import { requireStaff } from '../middleware/staff.js';
 import { handlePackageImageUpload } from '../middleware/upload.js';
+import { asyncHandler as run } from '../utils/input.js';
 
-const router = express.Router();
-
-router.get('/', getAllPackages);
-router.get('/featured', getFeaturedPackages);
-router.get('/category/:category', getPackagesByCategory);
-router.get('/:id', getPackageById);
-
-// Image upload middleware runs before controller
-router.post('/',    protect, handlePackageImageUpload, createPackage);
-router.put('/:id',  protect, handlePackageImageUpload, updatePackage);
-router.delete('/:id', protect, deletePackage);
-
-export default router;
+export default () => express.Router()
+  .get('/', run(getAllPackages))
+  .get('/featured', run(getFeaturedPackages))
+  .get('/discovery', run(getDiscoveryPackages))
+  .get('/category/:category', run(getPackagesByCategory))
+  .get('/:id', run(getPackageById))
+  .post('/recommendations', run(getRecommendations))
+  .use(protect, requireStaff)
+  .post('/', handlePackageImageUpload, run(createPackage))
+  .put('/:id', handlePackageImageUpload, run(updatePackage))
+  .delete('/:id', run(deletePackage));

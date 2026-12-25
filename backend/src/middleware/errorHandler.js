@@ -1,33 +1,19 @@
-const errorHandler = (err, req, res, next) => {
-  let error = { ...err };
-  error.message = err.message;
-
-  console.error(err);
-
-  // Mongoose bad ObjectId
+export default function errorHandler(err, _req, res, next) {
+  if (res.headersSent) return next(err);
+  let status = err.statusCode || err.status || 500;
+  let message = err.message;
   if (err.name === 'CastError') {
-    const message = 'Resource not found';
-    error = { message, statusCode: 404 };
+    status = 404; message = 'Resource not found';
+  } else if (err.code === 11000) {
+    status = 400; message = 'That entry already exists.';
+  } else if (err.name === 'ValidationError') {
+    status = 400; message = Object.values(err.errors).map((entry) => entry.message).join(', ');
+  } else if (err.type === 'entity.too.large') {
+    message = 'That request is too large.';
+  } else if (err.type === 'entity.parse.failed') {
+    message = 'Invalid request.';
   }
-
-  // Mongoose duplicate key
-  if (err.code === 11000) {
-    const message = 'Duplicate field value entered';
-    error = { message, statusCode: 400 };
-  }
-
-  // Mongoose validation error
-  if (err.name === 'ValidationError') {
-    const message = Object.values(err.errors)
-      .map((val) => val.message)
-      .join(', ');
-    error = { message, statusCode: 400 };
-  }
-
-  res.status(error.statusCode || 500).json({
-    success: false,
-    message: error.message || 'Server Error',
-  });
-};
-
-export default errorHandler;
+  // Internal details go to the log, never to the visitor.
+  if (status === 500) message = 'Something went wrong. Please try again.';
+  return res.status(status).json({ success: false, message });
+}

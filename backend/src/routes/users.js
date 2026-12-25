@@ -1,15 +1,15 @@
 import express from 'express';
-import { registerUser, verifyOTPAndRegister, loginUser, resendOTP, getMe, forgotPassword, resetPassword } from '../controllers/userController.js';
+import {
+  forgotPassword, getMe, loginUser, registerUser, resendOTP, resetPassword, verifyOTPAndRegister,
+} from '../controllers/userController.js';
 import { protect } from '../middleware/auth.js';
+import { asyncHandler as run } from '../utils/input.js';
 
-const router = express.Router();
-
-router.post('/register',         registerUser);
-router.post('/verify-otp',       verifyOTPAndRegister);
-router.post('/resend-otp',       resendOTP);
-router.post('/login',            loginUser);
-router.post('/forgot-password',  forgotPassword);
-router.post('/reset-password',   resetPassword);
-router.get('/me',  protect,      getMe);
-
-export default router;
+export default (limits) => express.Router()
+  .post('/register', limits.code, run(registerUser))
+  .post('/verify-otp', limits.code, run(verifyOTPAndRegister))
+  .post('/resend-otp', limits.code, run(resendOTP))
+  .post('/login', limits.login, run(loginUser))
+  .post('/forgot-password', limits.code, run(forgotPassword))
+  .post('/reset-password', limits.code, run(resetPassword))
+  .get('/me', protect, run(getMe));

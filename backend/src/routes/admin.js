@@ -1,24 +1,16 @@
 import express from 'express';
 import {
-  registerAdmin,
-  loginAdmin,
-  forgotAdminPassword,
-  resetAdminPassword,
-  verifyToken,
-  getDashboardStats,
+  forgotAdminPassword, getConnection, getDashboardStats, loginAdmin, registerAdmin, resetAdminPassword, verifyToken,
 } from '../controllers/adminController.js';
 import { protect } from '../middleware/auth.js';
-import { validateAdminLogin, validateAdminRegister } from '../middleware/validation.js';
-import { loginLimiter } from '../middleware/security.js';
+import { requireStaff, requireSuperadmin } from '../middleware/staff.js';
+import { asyncHandler as run } from '../utils/input.js';
 
-const router = express.Router();
-
-router.post('/register', validateAdminRegister, registerAdmin);
-router.post('/login', loginLimiter, validateAdminLogin, loginAdmin);
-router.post('/forgot-password', loginLimiter, forgotAdminPassword);
-router.post('/reset-password', loginLimiter, resetAdminPassword);
-
-router.get('/verify', protect, verifyToken);
-router.get('/dashboard', protect, getDashboardStats);
-
-export default router;
+export default (limits) => express.Router()
+  .post('/login', limits.login, run(loginAdmin))
+  .post('/forgot-password', limits.code, run(forgotAdminPassword))
+  .post('/reset-password', limits.code, run(resetAdminPassword))
+  .post('/register', protect, requireSuperadmin, run(registerAdmin))
+  .get('/verify', protect, requireStaff, run(verifyToken))
+  .get('/dashboard', protect, requireStaff, run(getDashboardStats))
+  .get('/connection', protect, requireStaff, run(getConnection));

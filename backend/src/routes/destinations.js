@@ -1,20 +1,19 @@
 import express from 'express';
 import {
-  getAllDestinations, getDestinationById, getDestinationsByCategory,
-  createDestination, updateDestination, deleteDestination, calculatePriceRange,
+  calculatePriceRange, createDestination, deleteDestination, getAllDestinations, getDestinationById,
+  getDestinationsByCategory, updateDestination,
 } from '../controllers/destinationController.js';
 import { protect } from '../middleware/auth.js';
+import { requireStaff } from '../middleware/staff.js';
 import { handleDestinationImageUpload } from '../middleware/upload.js';
+import { asyncHandler as run } from '../utils/input.js';
 
-const router = express.Router();
-
-router.get('/', getAllDestinations);
-router.get('/category/:category', getDestinationsByCategory);
-router.get('/:id', getDestinationById);
-router.post('/calculate-price', calculatePriceRange);
-
-router.post('/',    protect, handleDestinationImageUpload, createDestination);
-router.put('/:id',  protect, handleDestinationImageUpload, updateDestination);
-router.delete('/:id', protect, deleteDestination);
-
-export default router;
+export default () => express.Router()
+  .get('/', run(getAllDestinations))
+  .get('/category/:category', run(getDestinationsByCategory))
+  .get('/:id', run(getDestinationById))
+  .post('/calculate-price', run(calculatePriceRange))
+  .use(protect, requireStaff)
+  .post('/', handleDestinationImageUpload, run(createDestination))
+  .put('/:id', handleDestinationImageUpload, run(updateDestination))
+  .delete('/:id', run(deleteDestination));

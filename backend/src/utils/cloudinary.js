@@ -1,6 +1,4 @@
 import { v2 as cloudinary } from 'cloudinary';
-import { CloudinaryStorage } from 'multer-storage-cloudinary';
-import multer from 'multer';
 import logger from './logger.js';
 
 // Initialize Cloudinary
@@ -16,35 +14,14 @@ const isConfigured = () =>
      process.env.CLOUDINARY_API_SECRET &&
      process.env.CLOUDINARY_CLOUD_NAME !== 'your_cloud_name');
 
-/* ── Multer storage for packages ── */
-const packageStorage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: 'travelhub/packages',
-    allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
-    transformation: [{ width: 1200, height: 800, crop: 'fill', quality: 'auto' }],
-  },
+export const uploadImage = (buffer, folder, width, height) => new Promise((resolve, reject) => {
+  cloudinary.uploader.upload_stream({
+    folder,
+    resource_type: 'image',
+    allowed_formats: ['jpg', 'jpeg', 'png', 'webp', 'avif', 'heic', 'heif'],
+    transformation: [{ width, height, crop: 'fill', quality: 'auto', fetch_format: 'auto' }],
+  }, (error, result) => (error ? reject(new Error(error.message)) : resolve(result.secure_url))).end(buffer);
 });
-
-/* ── Multer storage for destinations ── */
-const destinationStorage = new CloudinaryStorage({
-  cloudinary,
-  params: {
-    folder: 'travelhub/destinations',
-    allowed_formats: ['jpg', 'jpeg', 'png', 'webp'],
-    transformation: [{ width: 800, height: 600, crop: 'fill', quality: 'auto' }],
-  },
-});
-
-const fileFilter = (req, file, cb) => {
-  if (file.mimetype.startsWith('image/')) cb(null, true);
-  else cb(new Error('Only image files are allowed'), false);
-};
-
-const limits = { fileSize: 10 * 1024 * 1024 }; // 10MB
-
-export const uploadPackageImages = multer({ storage: packageStorage, fileFilter, limits }).array('images', 5);
-export const uploadDestinationImage = multer({ storage: destinationStorage, fileFilter, limits }).single('image');
 
 /* ── Delete image from Cloudinary ── */
 export const deleteCloudinaryImage = async (imageUrl) => {

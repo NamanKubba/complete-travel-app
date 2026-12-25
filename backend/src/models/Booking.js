@@ -20,10 +20,6 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       required: [true, 'Please provide customer email'],
       lowercase: true,
-      match: [
-        /^\w+([\.-]?\w+)*@\w+([\.-]?\w+)*(\.\w{2,3})+$/,
-        'Please provide a valid email',
-      ],
     },
     customerPhone: {
       type: String,
@@ -51,6 +47,9 @@ const bookingSchema = new mongoose.Schema(
       type: String,
       maxlength: [500, 'Special requests cannot exceed 500 characters'],
     },
+    statusHistory: [{ _id: false, status: String, by: String, at: Date }],
+    customerEmailStatus: String,
+    staffEmailStatus: String,
     bookingDate: {
       type: Date,
       default: Date.now,
@@ -63,6 +62,8 @@ const bookingSchema = new mongoose.Schema(
 
 bookingSchema.index({ customerEmail: 1, status: 1 });
 bookingSchema.index({ packageId: 1 });
+bookingSchema.index({ status: 1, createdAt: -1 });
+bookingSchema.index({ createdAt: -1 });
 
 const Booking = mongoose.model('Booking', bookingSchema);
 

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { getAllTripThemes, getAllDestinations } from '../services/api';
+import { Link, useNavigate } from 'react-router-dom';
+import { getAllTripThemes, getAllDestinations, calculateDestinationPrice } from '../services/api';
+import { estimateRange, formatEstimate, rupees } from '../utils/tripQuotes';
 import { useCart } from '../context/CartContext';
 import Loading from '../components/common/Loading';
 
@@ -18,7 +19,7 @@ const TRIP_TYPES = [
 export default function TripPlanner() {
   const navigate = useNavigate();
 
-  const { addDestination, setTravelers, updateCart, cart } = useCart();
+  const { updateCart, cart } = useCart();
 
   const [themes, setThemes] = useState([]);
   const [destinations, setDestinations] = useState([]);
@@ -34,8 +35,6 @@ export default function TripPlanner() {
   });
 
   const [formData, setFormData] = useState({
-    startLocation: 'Delhi, India',
-    destination: '',
     travelers: 2,
     nights: 5,
     startDate: '',
@@ -106,20 +105,11 @@ export default function TripPlanner() {
   const updateCounter = (field, delta) => {
     setFormData((prev) => ({
       ...prev,
-      [field]: Math.max(1, prev[field] + delta),
+      [field]: Math.min(field === 'travelers' ? 100 : 365, Math.max(1, prev[field] + delta)),
     }));
-
-    if (field === 'travelers') {
-      setTravelers(Math.max(1, formData.travelers + delta));
-    }
   };
 
   const validateForm = () => {
-    if (!formData.destination) {
-      setError('Please enter destination');
-      return false;
-    }
-
     if (!formData.startDate || !formData.endDate) {
       setError('Please select travel dates');
       return false;
@@ -143,45 +133,37 @@ export default function TripPlanner() {
     if (!validateForm()) return;
 
     try {
-      const response = await fetch(
-        'http://localhost:5000/api/destinations/price-calculation',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-
-          body: JSON.stringify({
-            destinationIds: selectedDestinations.map((d) => d._id),
-
-            days: selectedDestinations.map(() => formData.nights),
-
-            startDate: formData.startDate,
-          }),
-        }
+      const destinations = selectedDestinations.map((destination) => ({
+        _id: destination._id, name: destination.name, days: formData.nights,
+      }));
+      const [economy, standard, luxury] = await Promise.all(
+        ['Economy', 'Standard', 'Luxury'].map((budgetTier) =>
+          calculateDestinationPrice({ destinations, budgetTier, travelers: formData.travelers })
+        )
       );
-
-      const data = await response.json();
-
-      setPriceRange(data.data);
+      if ([economy, standard, luxury].some((tier) => !tier.data.data.grandTotal)) {
+        setError('One of these places has no price yet. Contact us and we will price it for you.');
+        return;
+      }
+      setPriceRange({
+        minPrice: economy.data.data.grandTotal.total,
+        avgPrice: standard.data.data.grandTotal.total,
+        maxPrice: luxury.data.data.grandTotal.total,
+      });
     } catch (err) {
-      setError('Failed to calculate price');
+      setError(err.response?.data?.message || 'Failed to calculate price');
     }
   };
 
   const handleAddToTrip = () => {
-    selectedDestinations.forEach((dest) => {
-      addDestination({
-        name: dest.name,
-        days: formData.nights,
-        minPrice: dest.minPrice,
-        maxPrice: dest.maxPrice,
-        avgPrice: dest.avgPrice,
-        description: dest.description,
-      });
-    });
-
+    const stops = selectedDestinations.map((dest) => ({
+      _id: dest._id, name: dest.name, days: formData.nights, nights: formData.nights,
+      image: dest.image, country: dest.country, category: dest.category,
+      economyPerNight: dest.economyPerNight, standardPerNight: dest.standardPerNight, luxuryPerNight: dest.luxuryPerNight,
+      transportCharge: dest.transportCharge, activitiesCharge: dest.activitiesCharge,
+    }));
     updateCart({
+      destinations: [...cart.destinations, ...stops],
       startDate: formData.startDate,
       endDate: formData.endDate,
       numberOfTravelers: formData.travelers,
@@ -215,7 +197,7 @@ export default function TripPlanner() {
             {
               title: 'I know my destination',
               description:
-                'Build single city or multi-city trips with flights, hotels, activities and transfers.',
+                'Choose one or more places below and see an estimate.',
               icon: '✈️',
             },
 
@@ -231,6 +213,7 @@ export default function TripPlanner() {
               description:
                 'Explore curated destinations and trending experiences around the world.',
               icon: '🧭',
+              to: '/find-trip',
             },
           ].map((card, index) => (
             <div
@@ -252,6 +235,7 @@ export default function TripPlanner() {
                   <p className="text-surface-500 text-sm leading-relaxed">
                     {card.description}
                   </p>
+                  {card.to && <Link to={card.to} className="mt-3 inline-block text-sm font-bold text-primary-700 hover:underline">Find a trip that fits</Link>}
                 </div>
               </div>
             </div>
@@ -266,37 +250,6 @@ export default function TripPlanner() {
           </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-
-            {/* Start Location */}
-            <div>
-              <label className="block text-sm font-semibold text-surface-700 mb-2">
-                Start Location
-              </label>
-
-              <input
-                type="text"
-                name="startLocation"
-                value={formData.startLocation}
-                disabled
-                className="w-full px-4 py-4 rounded-2xl border border-surface-300 bg-surface-100 text-surface-700"
-              />
-            </div>
-
-            {/* Destination */}
-            <div>
-              <label className="block text-sm font-semibold text-surface-700 mb-2">
-                Destination
-              </label>
-
-              <input
-                type="text"
-                name="destination"
-                placeholder="Enter destination"
-                value={formData.destination}
-                onChange={handleInputChange}
-                className="w-full px-4 py-4 rounded-2xl border border-surface-300 focus:outline-none focus:ring-2 focus:ring-primary-500"
-              />
-            </div>
 
             {/* Travelers */}
             <div>
@@ -331,7 +284,7 @@ export default function TripPlanner() {
             {/* Nights */}
             <div>
               <label className="block text-sm font-semibold text-surface-700 mb-2">
-                Number of Nights
+                Nights in each place
               </label>
 
               <div className="flex items-center justify-between border border-surface-300 rounded-2xl px-4 py-4">
@@ -402,8 +355,6 @@ export default function TripPlanner() {
             <button
               onClick={() =>
                 setFormData({
-                  startLocation: 'Delhi, India',
-                  destination: '',
                   travelers: 2,
                   nights: 5,
                   startDate: '',
@@ -519,12 +470,11 @@ export default function TripPlanner() {
 
                       <div className="flex justify-between items-center">
 
-                        <span className="bg-surface-100 px-3 py-1 rounded-full text-xs font-bold text-surface-600">
-                          ⭐ {dest.rating.toFixed(1)}
-                        </span>
 
                         <span className="font-bold text-primary-600">
-                          ${dest.minPrice} - ${dest.maxPrice}/day
+                          {Number.isFinite(dest.economyPerNight) && Number.isFinite(dest.luxuryPerNight)
+                            ? `${rupees(dest.economyPerNight)}–${rupees(dest.luxuryPerNight)} a night`
+                            : 'Price on request'}
                         </span>
                       </div>
                     </div>
@@ -547,31 +497,31 @@ export default function TripPlanner() {
 
               <div className="bg-primary-50 rounded-2xl p-6 text-center">
                 <p className="text-surface-500 font-semibold mb-2">
-                  Minimum Cost
+                  Economy
                 </p>
 
-                <h3 className="text-2xl sm:text-3xl md:text-4xl font-display font-extrabold text-primary-600">
-                  ${priceRange.minPrice}
+                <h3 className="text-xl lg:text-2xl font-display font-extrabold text-primary-600">
+                  {formatEstimate(estimateRange(priceRange.minPrice))}
                 </h3>
               </div>
 
               <div className="bg-emerald-50 rounded-2xl p-6 text-center">
                 <p className="text-surface-500 font-semibold mb-2">
-                  Average Cost
+                  Standard
                 </p>
 
-                <h3 className="text-2xl sm:text-3xl md:text-4xl font-display font-extrabold text-emerald-600">
-                  ${priceRange.avgPrice}
+                <h3 className="text-xl lg:text-2xl font-display font-extrabold text-emerald-600">
+                  {formatEstimate(estimateRange(priceRange.avgPrice))}
                 </h3>
               </div>
 
               <div className="bg-amber-50 rounded-2xl p-6 text-center">
                 <p className="text-surface-500 font-semibold mb-2">
-                  Maximum Cost
+                  Luxury
                 </p>
 
-                <h3 className="text-2xl sm:text-3xl md:text-4xl font-display font-extrabold text-amber-500">
-                  ${priceRange.maxPrice}
+                <h3 className="text-xl lg:text-2xl font-display font-extrabold text-amber-500">
+                  {formatEstimate(estimateRange(priceRange.maxPrice))}
                 </h3>
               </div>
             </div>

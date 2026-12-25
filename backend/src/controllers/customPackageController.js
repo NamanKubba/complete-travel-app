@@ -1,198 +1,175 @@
-import CustomPackage from '../models/CustomPackage.js';
+import mongoose from 'mongoose';
+import { createHash } from 'node:crypto';
+import CustomPackage, { leadStatuses } from '../models/CustomPackage.js';
+import Package from '../models/Package.js';
+import { cityKey, experiences, fitsDates, isTravelDate, packageEstimate } from '../utils/tripDiscovery.js';
 import {
   sendCustomPackageNotification,
   sendCustomPackageAck,
 } from '../utils/emailService.js';
 import logger from '../utils/logger.js';
+import {
+  email as readEmail, httpError, isDbConnected, objectId, paging, phone as readPhone, text,
+} from '../utils/input.js';
+import { budgetTier as readBudgetTier, priceTrip } from '../utils/pricing.js';
 
-const isDbConnected = () => {
-  try { return CustomPackage.db.readyState === 1; } catch { return false; }
-};
-
-// In-memory store when DB not connected
-const memStore = new Map();
-
-const makeInMemoryPackage = (data) => {
-  const id = 'cp-' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
-  const totalDays = data.destinations.reduce((s, d) => s + (d.days || 0), 0);
-  const totalPrice = data.destinations.reduce((s, d) => s + (d.costPerDay || 0) * (d.days || 0), 0) * (data.numberOfTravelers || 1);
-  const pkg = {
-    _id: id,
-    ...data,
-    totalDays,
-    totalPrice,
-    status: 'submitted',
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  };
-  memStore.set(id, pkg);
-  return pkg;
-};
+const trim = (value, max) => typeof value === 'string' ? value.trim().slice(0, max) : '';
 
 export const createCustomPackage = async (req, res, next) => {
   try {
     const {
-      title, destinations, startDate, endDate,
-      numberOfTravelers = 1, specialRequests,
-      customerName, customerEmail, customerPhone, userId,
+      startDate, endDate, numberOfTravelers = 1, packageId, source,
+      origin, budget, requestedDays, styles, estimateVersion, requiresRequote,
+      requestId,
     } = req.body;
+    let title = trim(req.body.title, 200);
+    let destinations = req.body.destinations;
+    const emailInput = req.body.customerEmail || req.body.leadData?.email;
+    const phoneInput = req.body.customerPhone || req.body.leadData?.phone;
+    const whatsAppInput = req.body.customerWhatsApp || req.body.leadData?.whatsapp;
+    const customerName = trim(req.body.customerName || req.body.leadData?.name, 100);
+    const customerEmail = readEmail(emailInput);
+    const customerPhone = readPhone(phoneInput);
+    const customerWhatsApp = readPhone(whatsAppInput);
+    const specialRequests = trim(req.body.specialRequests, 2000);
 
-    if (!title || !destinations || destinations.length === 0) {
-      return res.status(400).json({ success: false, message: 'Please provide title and at least one destination' });
+    if (!customerName || (!customerEmail && !customerPhone) ||
+        (emailInput && !customerEmail) || (phoneInput && !customerPhone) || (whatsAppInput && !customerWhatsApp) ||
+        !Number.isInteger(numberOfTravelers) || numberOfTravelers < 1 || numberOfTravelers > 100 ||
+        (startDate && !isTravelDate(startDate)) || (endDate && !isTravelDate(endDate)) ||
+        (startDate && endDate && endDate < startDate)) {
+      return res.status(400).json({ success: false, message: 'Check your name, contact details, traveler count, and dates.' });
     }
-
-    let customPackage;
 
     if (!isDbConnected()) {
-      customPackage = makeInMemoryPackage({
-        userId: userId || 'guest-' + Date.now(),
-        title, destinations, startDate, endDate,
-        numberOfTravelers, specialRequests,
-        customerName: customerName || '',
-        customerEmail: customerEmail || '',
-        customerPhone: customerPhone || '',
-      });
-    } else {
-      const totalDays = destinations.reduce((s, d) => s + (d.days || 0), 0);
-      const totalPrice = destinations.reduce((s, d) => s + (d.costPerDay || 0) * (d.days || 0), 0) * numberOfTravelers;
-
-      customPackage = await CustomPackage.create({
-        userId: userId || 'guest-' + Date.now(),
-        title, destinations, startDate, endDate,
-        numberOfTravelers, totalDays, totalPrice, specialRequests,
-        customerName: customerName || '',
-        customerEmail: customerEmail || '',
-        customerPhone: customerPhone || '',
-        status: 'submitted',
-      });
+      return res.status(503).json({ success: false, message: 'We could not save your request. Please try again shortly.' });
     }
 
-    await Promise.allSettled([
+    let packageFields = {};
+    if (packageId) {
+      if (!mongoose.isObjectIdOrHexString(packageId)) {
+        return res.status(400).json({ success: false, message: 'Choose a valid package.' });
+      }
+      const pkg = await Package.findById(packageId);
+      if (!pkg || pkg.pricingMode !== 'quote') {
+        return res.status(404).json({ success: false, message: 'This package is no longer available for quote requests.' });
+      }
+      title = `Quote request — ${pkg.title}`;
+      const departure = trim(origin, 100) || pkg.quote.origin;
+      const estimate = packageEstimate(pkg, numberOfTravelers);
+      const today = new Date().toISOString().slice(0, 10);
+      const routeMatches = destinations == null || (
+        Array.isArray(destinations) && destinations.length === 1 &&
+        cityKey(destinations[0]?.name) === cityKey(pkg.destination) && destinations[0]?.days === pkg.duration
+      );
+      const applies = !requiresRequote && routeMatches && Boolean(estimate) && cityKey(departure) === cityKey(pkg.quote.origin) &&
+        pkg.quote.validThrough >= today && fitsDates(pkg, startDate);
+      const version = pkg.updatedAt.toISOString();
+      packageFields = {
+        packageId: pkg._id,
+        packageTitle: pkg.title,
+        source: source === 'discovery' ? 'discovery' : 'package',
+        origin: departure,
+        budget: Number.isSafeInteger(budget) && budget > 0 ? budget : undefined,
+        requestedDays: Number.isInteger(requestedDays) && requestedDays >= 1 && requestedDays <= 365 ? requestedDays : undefined,
+        experiences: Array.isArray(styles) ? experiences.filter((style) => styles.includes(style)) : [],
+        requiresRequote: !applies || Boolean(estimateVersion && estimateVersion !== version),
+        shownEstimate: applies && (!estimateVersion || estimateVersion === version)
+          ? { ...estimate, version }
+          : undefined,
+      };
+      if (destinations == null) destinations = [{ name: pkg.destination, days: pkg.duration }];
+    }
+
+    if (!title || !Array.isArray(destinations) || !destinations.length || destinations.length > 30 ||
+        destinations.some((stop) => !trim(stop?.name, 150) || !Number.isInteger(stop?.days) || stop.days < 1 || stop.days > 365)) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid route with at least one destination.' });
+    }
+
+    const stops = destinations.map((stop) => ({
+      name: trim(stop.name, 150), days: stop.days,
+      description: trim(stop.description, 500),
+    }));
+    // The price is worked out here. Any price sent by the browser is ignored.
+    let totalPrice;
+    const tier = packageId ? undefined : readBudgetTier(req.body.budgetTier);
+    if (!packageId) {
+      const { breakdown, grandTotal } = await priceTrip(stops, tier, numberOfTravelers);
+      totalPrice = grandTotal?.total;
+      if (grandTotal) stops.forEach((stop, index) => { stop.costPerDay = breakdown[index].perNight; });
+    }
+    const submissionId = typeof requestId === 'string' && /^[0-9a-f-]{36}$/i.test(requestId)
+      ? createHash('sha256').update(`travelhub-quote:${requestId}`).digest('hex').slice(0, 24)
+      : undefined;
+    const data = {
+      ...(submissionId && { _id: submissionId }),
+      userId: 'guest-' + Date.now(), title, destinations: stops, startDate: startDate || undefined, endDate: endDate || undefined,
+      numberOfTravelers, specialRequests, customerName, customerEmail, customerPhone, customerWhatsApp,
+      totalDays: stops.reduce((total, stop) => total + stop.days, 0),
+      totalPrice, budgetTier: tier,
+      ...packageFields, status: 'submitted',
+      statusHistory: [{ status: 'submitted', by: 'customer', at: new Date() }],
+    };
+    let customPackage;
+    try {
+      customPackage = await CustomPackage.create(data);
+    } catch (error) {
+      if (submissionId && error.code === 11000 && error.keyPattern?._id) {
+        return res.json({ success: true, message: 'Your quote request has already been received.' });
+      }
+      throw error;
+    }
+
+    const [staffEmailStatus, customerEmailStatus] = await Promise.all([
       sendCustomPackageNotification(customPackage),
       sendCustomPackageAck(customPackage),
     ]);
+    await CustomPackage.updateOne({ _id: customPackage._id }, { staffEmailStatus, customerEmailStatus })
+      .catch((error) => logger.error(`Request email status not saved: ${error.message}`));
 
-    logger.info(`Custom package created: ${customPackage._id}`);
-
+    logger.info(`Trip request saved: ${customPackage._id}`);
     res.status(201).json({
       success: true,
-      message: 'Custom package created! Our team will contact you shortly.',
-      data: customPackage,
+      message: 'Request received. Our team will contact you.',
+      data: { reference: customPackage._id, status: customPackage.status },
     });
   } catch (error) {
     next(error);
   }
 };
 
-export const getCustomPackage = async (req, res, next) => {
-  try {
-    let pkg;
-    if (!isDbConnected()) {
-      pkg = memStore.get(req.params.id);
-    } else {
-      pkg = await CustomPackage.findById(req.params.id);
-    }
-    if (!pkg) return res.status(404).json({ success: false, message: 'Custom package not found' });
-    res.status(200).json({ success: true, data: pkg });
-  } catch (error) {
-    next(error);
+export const updateLeadStatus = async (req, res) => {
+  const { status, quotedTotal, quoteNotes } = req.body;
+  if (!leadStatuses.includes(status) || status === 'draft' ||
+      (status === 'quoted' && (!Number.isSafeInteger(quotedTotal) || quotedTotal < 0))) {
+    throw httpError(400, 'Choose a valid status and enter a quote total in whole rupees when marking as quoted.');
   }
+  const lead = await CustomPackage.findByIdAndUpdate(objectId(req.params.id), {
+    $set: { status, ...(status === 'quoted' && { quotedTotal, quoteNotes: trim(quoteNotes, 2000) }) },
+    $push: { statusHistory: { status, by: req.admin.email, at: new Date() } },
+  }, { returnDocument: 'after', runValidators: true });
+  if (!lead) throw httpError(404, 'Trip request not found.');
+  res.json({ success: true, data: lead });
 };
 
-export const getAllCustomPackages = async (req, res, next) => {
-  try {
-    if (!isDbConnected()) {
-      const all = Array.from(memStore.values());
-      return res.status(200).json({ success: true, count: all.length, total: all.length, data: all });
-    }
-    const { status, page = 1, limit = 20, all } = req.query;
-    let query = {};
-    if (status) query.status = status;
-
-    const isPaginated = all !== 'true' && limit !== '0';
-    let packagesQuery = CustomPackage.find(query).sort('-createdAt');
-
-    if (isPaginated) {
-      const skip = (page - 1) * parseInt(limit);
-      packagesQuery = packagesQuery.skip(skip).limit(parseInt(limit));
-    }
-
-    const packages = await packagesQuery;
-    const total = await CustomPackage.countDocuments(query);
-    res.status(200).json({ success: true, count: packages.length, total, data: packages });
-  } catch (error) {
-    next(error);
-  }
+export const getCustomPackage = async (req, res) => {
+  const data = await CustomPackage.findById(objectId(req.params.id));
+  if (!data) throw httpError(404, 'Custom package not found');
+  res.json({ success: true, data });
 };
 
-export const updateCustomPackage = async (req, res, next) => {
-  try {
-    const { destinations, numberOfTravelers, status, startDate, endDate, specialRequests } = req.body;
-
-    if (!isDbConnected()) {
-      const existing = memStore.get(req.params.id);
-      if (!existing) return res.status(404).json({ success: false, message: 'Not found' });
-      const merged = { ...existing };
-      if (destinations !== undefined) merged.destinations = destinations;
-      if (numberOfTravelers !== undefined) merged.numberOfTravelers = numberOfTravelers;
-      if (status !== undefined) merged.status = status;
-      if (startDate !== undefined) merged.startDate = startDate;
-      if (endDate !== undefined) merged.endDate = endDate;
-      if (specialRequests !== undefined) merged.specialRequests = specialRequests;
-      const updated = makeInMemoryPackage(merged);
-      memStore.set(req.params.id, updated);
-      return res.status(200).json({ success: true, data: updated });
-    }
-
-    const updateFields = {};
-    if (status !== undefined) updateFields.status = status;
-    if (startDate !== undefined) updateFields.startDate = startDate;
-    if (endDate !== undefined) updateFields.endDate = endDate;
-    if (specialRequests !== undefined) updateFields.specialRequests = specialRequests;
-    if (numberOfTravelers !== undefined) updateFields.numberOfTravelers = numberOfTravelers;
-
-    if (destinations !== undefined) {
-      updateFields.destinations = destinations;
-      const travelers = numberOfTravelers !== undefined ? numberOfTravelers : (await CustomPackage.findById(req.params.id))?.numberOfTravelers || 1;
-      updateFields.totalDays = destinations.reduce((s, d) => s + (d.days || 0), 0);
-      updateFields.totalPrice = destinations.reduce((s, d) => s + (d.costPerDay || 0) * (d.days || 0), 0) * travelers;
-    }
-
-    const pkg = await CustomPackage.findByIdAndUpdate(req.params.id, updateFields, { new: true });
-    if (!pkg) return res.status(404).json({ success: false, message: 'Not found' });
-    res.status(200).json({ success: true, data: pkg });
-  } catch (error) {
-    next(error);
-  }
+export const getAllCustomPackages = async (req, res) => {
+  const { page, limit, skip } = paging(req.query);
+  const status = text(req.query.status, 20);
+  const query = leadStatuses.includes(status) ? { status } : {};
+  const [data, total] = await Promise.all([
+    CustomPackage.find(query).sort({ createdAt: -1, _id: -1 }).skip(skip).limit(limit), CustomPackage.countDocuments(query),
+  ]);
+  res.json({ success: true, count: data.length, total, page, pages: Math.ceil(total / limit) || 1, data });
 };
 
-export const submitCustomPackage = async (req, res, next) => {
-  try {
-    if (!isDbConnected()) {
-      const pkg = memStore.get(req.params.id);
-      if (!pkg) return res.status(404).json({ success: false, message: 'Not found' });
-      pkg.status = 'submitted';
-      return res.status(200).json({ success: true, data: pkg });
-    }
-    const pkg = await CustomPackage.findByIdAndUpdate(req.params.id, { status: 'submitted' }, { new: true });
-    if (!pkg) return res.status(404).json({ success: false, message: 'Not found' });
-    await sendCustomPackageNotification(pkg);
-    res.status(200).json({ success: true, data: pkg });
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const deleteCustomPackage = async (req, res, next) => {
-  try {
-    if (!isDbConnected()) {
-      memStore.delete(req.params.id);
-      return res.status(200).json({ success: true, message: 'Deleted' });
-    }
-    const pkg = await CustomPackage.findByIdAndDelete(req.params.id);
-    if (!pkg) return res.status(404).json({ success: false, message: 'Not found' });
-    res.status(200).json({ success: true, message: 'Custom package deleted' });
-  } catch (error) {
-    next(error);
-  }
+export const deleteCustomPackage = async (req, res) => {
+  const data = await CustomPackage.findByIdAndDelete(objectId(req.params.id));
+  if (!data) throw httpError(404, 'Not found');
+  res.json({ success: true, message: 'Custom package deleted' });
 };

@@ -1,5 +1,7 @@
 import mongoose from 'mongoose';
 
+export const leadStatuses = ['draft', 'submitted', 'contacted', 'quoted', 'confirmed', 'cancelled'];
+
 const customPackageSchema = new mongoose.Schema(
   {
     userId: {
@@ -24,6 +26,27 @@ const customPackageSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    customerWhatsApp: String,
+    source: { type: String, enum: ['custom_builder', 'discovery', 'package'], default: 'custom_builder' },
+    packageId: { type: mongoose.Schema.Types.ObjectId, ref: 'Package' },
+    packageTitle: String,
+    origin: String,
+    budget: Number,
+    requestedDays: Number,
+    experiences: [String],
+    requiresRequote: Boolean,
+    shownEstimate: {
+      min: Number,
+      max: Number,
+      currency: String,
+      version: String,
+    },
+    quotedTotal: { type: Number, min: 0 },
+    quoteNotes: String,
+    budgetTier: { type: String, enum: ['economy', 'standard', 'luxury'] },
+    statusHistory: [{ _id: false, status: String, by: String, at: Date }],
+    customerEmailStatus: String,
+    staffEmailStatus: String,
     destinations: [
       {
         name: String,
@@ -43,12 +66,15 @@ const customPackageSchema = new mongoose.Schema(
     specialRequests: String,
     status: {
       type: String,
-      enum: ['draft', 'submitted', 'confirmed', 'cancelled'],
+      enum: leadStatuses,
       default: 'draft',
     },
   },
   { timestamps: true }
 );
+
+customPackageSchema.index({ status: 1, createdAt: -1 });
+customPackageSchema.index({ createdAt: -1 });
 
 const CustomPackage = mongoose.model('CustomPackage', customPackageSchema);
 export default CustomPackage;

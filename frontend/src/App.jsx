@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { Suspense, lazy } from 'react';
 import { BrowserRouter as Router, Routes, Route, useLocation } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
 import { CartProvider } from './context/CartContext';
@@ -9,11 +9,16 @@ import Packages from './pages/Packages';
 import PackageDetails from './pages/PackageDetails';
 import Contact from './pages/Contact';
 import TripPlanner from './pages/TripPlanner';
+import DiscoverTrips from './pages/DiscoverTrips';
 import CustomBuilder from './pages/CustomBuilder';
-import AdminLogin from './pages/Admin/AdminLogin';
-import AdminDashboard from './pages/Admin/AdminDashboard';
 import CustomerAuth from './pages/Auth/CustomerAuth';
 import ScrollToTop from './components/common/ScrollToTop';
+import Loading from './components/common/Loading';
+import { contact } from './config/contact';
+
+// Loaded only for staff, so customers download less.
+const AdminLogin = lazy(() => import('./pages/Admin/AdminLogin'));
+const AdminDashboard = lazy(() => import('./pages/Admin/AdminDashboard'));
 
 class ErrorBoundary extends React.Component {
   constructor(props) { super(props); this.state = { error: null }; }
@@ -26,8 +31,7 @@ class ErrorBoundary extends React.Component {
           <div className="max-w-xl w-full bg-white border border-red-100 shadow-xl rounded-2xl p-8">
             <p className="text-sm font-semibold uppercase tracking-wide text-red-600 mb-2">Something went wrong</p>
             <h1 className="text-2xl font-bold text-surface-900 mb-3">The page could not render.</h1>
-            <p className="text-surface-600 mb-5">Refresh the page. If this persists, check the console.</p>
-            <pre className="bg-surface-900 text-white text-xs rounded-xl p-4 overflow-auto">{this.state.error.message}</pre>
+            <p className="text-surface-600 mb-5">Please refresh the page, or try again in a few minutes.</p>
           </div>
         </div>
       );
@@ -62,12 +66,14 @@ function App() {
           <CartProvider>
             <ScrollToTop />
             <Layout>
+              <Suspense fallback={<Loading />}>
               <Routes>
                 <Route path="/"               element={<Home />} />
                 <Route path="/packages"       element={<Packages />} />
                 <Route path="/packages/:id"   element={<PackageDetails />} />
                 <Route path="/contact"        element={<Contact />} />
                 <Route path="/trip-planner"   element={<TripPlanner />} />
+                <Route path="/find-trip"      element={<DiscoverTrips />} />
                 <Route path="/custom-trip"    element={<CustomBuilder />} />
                 <Route path="/login"          element={<CustomerAuth />} />
                 <Route path="/register"       element={<CustomerAuth />} />
@@ -75,6 +81,7 @@ function App() {
                 <Route path="/admin"          element={<AdminDashboard />} />
                 <Route path="*"              element={<NotFound />} />
               </Routes>
+              </Suspense>
             </Layout>
           </CartProvider>
         </AuthProvider>
@@ -100,8 +107,9 @@ function NotFound() {
 }
 
 function WhatsAppFloat() {
+  if (!contact.whatsapp) return null;
   return (
-    <a href="https://wa.me/918800000000?text=Hi%2C%20I%20want%20to%20book%20a%20trip"
+    <a href={`https://wa.me/${contact.whatsapp}?text=Hi%2C%20I%20want%20to%20book%20a%20trip`}
       target="_blank" rel="noreferrer"
       className="fixed bottom-6 right-6 z-50 w-14 h-14 bg-green-500 hover:bg-green-600 text-white rounded-full flex items-center justify-center shadow-2xl transition-all hover:scale-110"
       title="Chat on WhatsApp">

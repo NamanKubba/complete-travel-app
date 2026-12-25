@@ -1,159 +1,82 @@
 import Destination from '../models/Destination.js';
-import logger from '../utils/logger.js';
+import { escapeRegex, httpError, isDbConnected, objectId, pick, text, wholeNumber } from '../utils/input.js';
+import { budgetTier, priceTrip } from '../utils/pricing.js';
+import { deleteCloudinaryImage } from '../utils/cloudinary.js';
+import { destinations as sampleDestinations } from '../data/sampleDestinations.js';
 
-const isDbConnected = () => {
-  try { return Destination.db.readyState === 1; } catch { return false; }
-};
-
-// In-memory fallback destinations with full tier pricing
-const mockDestinations = [
-  { _id: 'dest-goa', name: 'Goa', country: 'India', isInternational: false, category: 'Beach', image: 'https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?w=500', economyPerNight: 2500, standardPerNight: 5000, luxuryPerNight: 12000, transportCharge: 1500, activitiesCharge: 2000, rating: 4.6, highlights: ['Beaches', 'Nightlife', 'Portuguese Heritage'], bestTime: 'Nov-Feb' },
-  { _id: 'dest-manali', name: 'Manali', country: 'India', isInternational: false, category: 'Mountain', image: 'https://images.unsplash.com/photo-1626621341517-bbf3d9990a23?w=500', economyPerNight: 1800, standardPerNight: 4000, luxuryPerNight: 9000, transportCharge: 2500, activitiesCharge: 2000, rating: 4.7, highlights: ['Rohtang Pass', 'Solang Valley', 'River Rafting'], bestTime: 'Mar-Jun' },
-  { _id: 'dest-kashmir', name: 'Kashmir', country: 'India', isInternational: false, category: 'Mountain', image: 'https://images.unsplash.com/photo-1566837945700-30057527ade0?w=500', economyPerNight: 2000, standardPerNight: 5500, luxuryPerNight: 14000, transportCharge: 3000, activitiesCharge: 2500, rating: 4.9, highlights: ['Dal Lake', 'Shikara Ride', 'Gulmarg', 'Pahalgam'], bestTime: 'Apr-Oct' },
-  { _id: 'dest-bali', name: 'Bali', country: 'Indonesia', isInternational: true, category: 'Beach', image: 'https://images.unsplash.com/photo-1537996266356-c90e9c6ba746?w=500', economyPerNight: 3500, standardPerNight: 7000, luxuryPerNight: 18000, transportCharge: 5000, activitiesCharge: 4000, rating: 4.8, highlights: ['Temples', 'Rice Terraces', 'Beaches', 'Spa'], bestTime: 'Apr-Oct' },
-  { _id: 'dest-dubai', name: 'Dubai', country: 'UAE', isInternational: true, category: 'City', image: 'https://images.unsplash.com/photo-1512453979798-5ea266f8880c?w=500', economyPerNight: 6000, standardPerNight: 12000, luxuryPerNight: 30000, transportCharge: 4000, activitiesCharge: 5000, rating: 4.7, highlights: ['Burj Khalifa', 'Desert Safari', 'Shopping', 'Palm Jumeirah'], bestTime: 'Nov-Mar' },
+const fields = [
+  'name', 'country', 'isInternational', 'region', 'description', 'image', 'category', 'economyPerNight',
+  'standardPerNight', 'luxuryPerNight', 'transportCharge', 'activitiesCharge', 'difficulty', 'highlights',
+  'activities', 'bestTime',
 ];
 
-/* ── Pricing calculator ── */
-export const calcDestinationCost = (dest, nights, budgetTier, travelers) => {
-  const perNight = {
-    Economy:  dest.economyPerNight  || dest.minPrice  || 1500,
-    Standard: dest.standardPerNight || dest.avgPrice  || 4000,
-    Luxury:   dest.luxuryPerNight   || dest.maxPrice  || 9000,
-  }[budgetTier] || dest.standardPerNight || 4000;
-
-  const accommodation = perNight * nights * travelers;
-  const transport     = (dest.transportCharge  || 1500) * travelers;
-  const activities    = (dest.activitiesCharge || 1500) * travelers;
-
-  return { accommodation, transport, activities, total: accommodation + transport + activities };
+const readFields = (req) => {
+  const values = pick(req.body, fields);
+  if (values.name !== undefined && !text(values.name, 100)) throw httpError(400, 'Enter a destination name.');
+  for (const key of ['economyPerNight', 'standardPerNight', 'luxuryPerNight', 'transportCharge', 'activitiesCharge']) {
+    if (values[key] === undefined) continue;
+    values[key] = wholeNumber(values[key], 0, 100000000);
+    if (values[key] === null) throw httpError(400, 'Prices must be whole rupees.');
+  }
+  if (req.uploadedImages?.length) [values.image] = req.uploadedImages;
+  else if (values.image && !/^https:\/\//.test(text(values.image, 1000))) throw httpError(400, 'The photo address must start with https://');
+  return values;
 };
 
-export const getAllDestinations = async (req, res, next) => {
-  try {
-    const { category, search, international } = req.query;
-
-    if (!isDbConnected()) {
-      let data = mockDestinations;
-      if (category) data = data.filter(d => d.category === category);
-      if (international !== undefined) data = data.filter(d => d.isInternational === (international === 'true'));
-      if (search) data = data.filter(d => d.name.toLowerCase().includes(search.toLowerCase()));
-      return res.status(200).json({ success: true, count: data.length, data });
-    }
-
-    let query = {};
-    if (category) query.category = category;
-    if (international !== undefined) query.isInternational = international === 'true';
-    if (search) query.name = { $regex: search, $options: 'i' };
-
-    const destinations = await Destination.find(query).sort('name');
-    res.status(200).json({ success: true, count: destinations.length, data: destinations });
-  } catch (error) { next(error); }
+export const getAllDestinations = async (req, res) => {
+  // Sample data is only reachable in development. app.js refuses requests without a database in production.
+  if (!isDbConnected()) return res.json({ success: true, count: sampleDestinations.length, data: sampleDestinations });
+  const query = {};
+  const category = text(req.query.category, 50);
+  const search = text(req.query.search, 100);
+  if (category) query.category = category;
+  if (req.query.international !== undefined) query.isInternational = req.query.international === 'true';
+  if (search) query.name = new RegExp(escapeRegex(search), 'i');
+  const data = await Destination.find(query).sort('name');
+  return res.json({ success: true, count: data.length, data });
 };
 
-export const getDestinationById = async (req, res, next) => {
-  try {
-    if (!isDbConnected()) {
-      const dest = mockDestinations.find(d => d._id === req.params.id);
-      if (!dest) return res.status(404).json({ success: false, message: 'Destination not found' });
-      return res.status(200).json({ success: true, data: dest });
-    }
-    const dest = await Destination.findById(req.params.id);
-    if (!dest) return res.status(404).json({ success: false, message: 'Destination not found' });
-    res.status(200).json({ success: true, data: dest });
-  } catch (error) { next(error); }
+export const getDestinationById = async (req, res) => {
+  const data = await Destination.findById(objectId(req.params.id));
+  if (!data) throw httpError(404, 'Destination not found');
+  res.json({ success: true, data });
 };
 
-export const getDestinationsByCategory = async (req, res, next) => {
-  try {
-    if (!isDbConnected()) {
-      const data = mockDestinations.filter(d => d.category === req.params.category);
-      return res.status(200).json({ success: true, count: data.length, data });
-    }
-    const data = await Destination.find({ category: req.params.category }).sort('name');
-    res.status(200).json({ success: true, count: data.length, data });
-  } catch (error) { next(error); }
+export const getDestinationsByCategory = async (req, res) => {
+  const data = await Destination.find({ category: text(req.params.category, 50) }).sort('name');
+  res.json({ success: true, count: data.length, data });
 };
 
-export const createDestination = async (req, res, next) => {
-  try {
-    if (req.file) req.body.image = req.file.path;
-    const dest = await Destination.create(req.body);
-    logger.info(`Destination created: ${dest.name}`);
-    res.status(201).json({ success: true, data: dest });
-  } catch (error) { next(error); }
+export const createDestination = async (req, res) => {
+  const data = await Destination.create(readFields(req));
+  res.status(201).json({ success: true, data });
 };
 
-export const updateDestination = async (req, res, next) => {
-  try {
-    // Handle new image upload
-    if (req.file) {
-      const existing = await Destination.findById(req.params.id);
-      if (existing?.image) {
-        const { deleteCloudinaryImage } = await import('../utils/cloudinary.js');
-        await deleteCloudinaryImage(existing.image);
-      }
-      req.body.image = req.file.path; // multer-storage-cloudinary sets path = secure_url
-    }
-    const dest = await Destination.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
-    if (!dest) return res.status(404).json({ success: false, message: 'Destination not found' });
-    logger.info(`Destination updated: ${dest.name}`);
-    res.status(200).json({ success: true, data: dest });
-  } catch (error) { next(error); }
+export const updateDestination = async (req, res) => {
+  const data = await Destination.findById(objectId(req.params.id));
+  if (!data) throw httpError(404, 'Destination not found');
+  const previousImage = data.image;
+  data.set(readFields(req));
+  await data.save();
+  if (req.uploadedImages?.length) await deleteCloudinaryImage(previousImage);
+  res.json({ success: true, data });
 };
 
-export const deleteDestination = async (req, res, next) => {
-  try {
-    const dest = await Destination.findById(req.params.id);
-    if (!dest) return res.status(404).json({ success: false, message: 'Destination not found' });
-    // Delete image from Cloudinary
-    if (dest.image) {
-      const { deleteCloudinaryImage } = await import('../utils/cloudinary.js');
-      await deleteCloudinaryImage(dest.image);
-    }
-    await Destination.findByIdAndDelete(req.params.id);
-    logger.info(`Destination deleted: ${dest.name}`);
-    res.status(200).json({ success: true, message: 'Destination deleted' });
-  } catch (error) { next(error); }
+export const deleteDestination = async (req, res) => {
+  const data = await Destination.findByIdAndDelete(objectId(req.params.id));
+  if (!data) throw httpError(404, 'Destination not found');
+  await deleteCloudinaryImage(data.image);
+  res.json({ success: true, message: 'Destination deleted' });
 };
 
-// Live pricing calc endpoint used by CustomBuilder
-export const calculatePriceRange = async (req, res, next) => {
-  try {
-    const { destinations, budgetTier = 'Standard', travelers = 1 } = req.body;
-
-    if (!destinations || destinations.length === 0) {
-      return res.status(400).json({ success: false, message: 'No destinations provided' });
-    }
-
-    let breakdown = [];
-    let grandTotal = { accommodation: 0, transport: 0, activities: 0, total: 0 };
-
-    for (const item of destinations) {
-      let destData;
-      if (isDbConnected()) {
-        destData = item._id
-          ? await Destination.findById(item._id)
-          : await Destination.findOne({ name: new RegExp(item.name, 'i') });
-      } else {
-        destData = mockDestinations.find(d =>
-          d._id === item._id || d.name.toLowerCase() === item.name?.toLowerCase()
-        );
-      }
-
-      // fallback if not found in DB
-      if (!destData) {
-        destData = { name: item.name, economyPerNight: 2000, standardPerNight: 5000, luxuryPerNight: 12000, transportCharge: 2000, activitiesCharge: 2000 };
-      }
-
-      const cost = calcDestinationCost(destData, item.days || 1, budgetTier, travelers);
-      breakdown.push({ name: destData.name, nights: item.days || 1, ...cost });
-      grandTotal.accommodation += cost.accommodation;
-      grandTotal.transport     += cost.transport;
-      grandTotal.activities    += cost.activities;
-      grandTotal.total         += cost.total;
-    }
-
-    res.status(200).json({ success: true, data: { breakdown, grandTotal, budgetTier, travelers } });
-  } catch (error) { next(error); }
+export const calculatePriceRange = async (req, res) => {
+  const { destinations } = req.body;
+  const travelers = wholeNumber(req.body.travelers ?? 1, 1, 100);
+  if (!Array.isArray(destinations) || !destinations.length || destinations.length > 30 || !travelers) {
+    throw httpError(400, 'Check your destinations and number of travelers.');
+  }
+  const stops = destinations.map((stop) => ({ name: text(stop?.name, 150), days: wholeNumber(stop?.days, 1, 365) }));
+  if (stops.some((stop) => !stop.name || !stop.days)) throw httpError(400, 'Check your destinations and nights.');
+  const tier = budgetTier(req.body.budgetTier);
+  res.json({ success: true, data: { ...await priceTrip(stops, tier, travelers), budgetTier: tier, travelers } });
 };

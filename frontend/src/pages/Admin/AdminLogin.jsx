@@ -104,8 +104,8 @@ export default function AdminLogin() {
         return;
       }
 
-      if (resetData.newPassword.length < 6) {
-        setError('Password must be at least 6 characters');
+      if (resetData.newPassword.length < 10) {
+        setError('Password must be at least 10 characters');
         setLoading(false);
         return;
       }

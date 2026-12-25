@@ -1,26 +1,16 @@
 import express from 'express';
 import {
-  createBooking,
-  getAllBookings,
-  getBookingById,
-  updateBookingStatus,
-  getBookingStats,
+  createBooking, getAllBookings, getBookingById, getBookingStats, updateBookingStatus,
 } from '../controllers/bookingController.js';
 import { protect } from '../middleware/auth.js';
-import { validateBooking, validateGetById } from '../middleware/validation.js';
-import { apiLimiter } from '../middleware/security.js';
+import { requireStaff } from '../middleware/staff.js';
+import { asyncHandler as run } from '../utils/input.js';
 
-const router = express.Router();
-
-// ⚠️ FIX: /stats MUST be before /:id or Express matches "stats" as an ObjectId
-router.get('/stats', protect, getBookingStats);
-
-// Public routes
-router.post('/', apiLimiter, validateBooking, createBooking);
-router.get('/:id', validateGetById, getBookingById);
-
-// Protected routes (admin only)
-router.get('/', protect, getAllBookings);
-router.put('/:id', protect, validateGetById, updateBookingStatus);
-
-export default router;
+export default (limits) => express.Router()
+  .post('/', limits.form, run(createBooking))
+  // Everything below shows customer details, so it is for staff only.
+  .use(protect, requireStaff)
+  .get('/', run(getAllBookings))
+  .get('/stats', run(getBookingStats))
+  .get('/:id', run(getBookingById))
+  .put('/:id', run(updateBookingStatus));

@@ -1,5 +1,12 @@
 import React, { useState } from 'react';
 import { submitContact } from '../services/api';
+import { contact } from '../config/contact';
+
+const details = [
+  { icon: '📧', label: 'Email', value: contact.email, href: `mailto:${contact.email}` },
+  { icon: '📞', label: 'Phone', value: contact.phone, href: `tel:${contact.phone.replace(/[^+\d]/g, '')}` },
+  { icon: '📍', label: 'Address', value: contact.address },
+].filter((entry) => entry.value);
 
 export default function Contact() {
   const [formData, setFormData] = useState({ name: '', email: '', message: '' });
@@ -50,67 +57,25 @@ export default function Contact() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 lg:gap-12">
-            {/* Contact Info (2 cols) */}
-            <div className="lg:col-span-2 space-y-8">
-              <h3 className="font-display font-bold text-xl text-surface-900 uppercase tracking-wider mb-6">Contact Information</h3>
-              
-              <div className="space-y-6">
-                <div className="flex gap-4 items-start">
-                  <div className="w-12 h-12 bg-primary-50 rounded-2xl flex items-center justify-center text-xl shrink-0 border border-primary-100">
-                    📧
+            {details.length > 0 && (
+              <div className="lg:col-span-2 space-y-6">
+                <h3 className="font-display font-bold text-xl text-surface-900 uppercase tracking-wider">Contact Information</h3>
+                {details.map(({ icon, label, value, href }) => (
+                  <div key={label} className="flex gap-4 items-start">
+                    <div className="w-12 h-12 bg-primary-50 rounded-2xl flex items-center justify-center text-xl shrink-0 border border-primary-100">{icon}</div>
+                    <div>
+                      <h4 className="font-display font-semibold text-surface-800 mb-1">{label}</h4>
+                      {href
+                        ? <a href={href} className="text-primary-600 hover:text-primary-700 font-medium text-sm">{value}</a>
+                        : <p className="text-surface-600 text-sm">{value}</p>}
+                    </div>
                   </div>
-                  <div>
-                    <h4 className="font-display font-semibold text-surface-800 mb-1">Email</h4>
-                    <a href="mailto:info@travelhub.com" className="text-primary-600 hover:text-primary-700 font-medium text-sm transition">
-                      info@travelhub.com
-                    </a>
-                  </div>
-                </div>
-
-                <div className="flex gap-4 items-start">
-                  <div className="w-12 h-12 bg-primary-50 rounded-2xl flex items-center justify-center text-xl shrink-0 border border-primary-100">
-                    📞
-                  </div>
-                  <div>
-                    <h4 className="font-display font-semibold text-surface-800 mb-1">Phone</h4>
-                    <a href="tel:+15551234567" className="text-primary-600 hover:text-primary-700 font-medium text-sm transition">
-                      +1 (555) 123-4567
-                    </a>
-                  </div>
-                </div>
-
-                <div className="flex gap-4 items-start">
-                  <div className="w-12 h-12 bg-primary-50 rounded-2xl flex items-center justify-center text-xl shrink-0 border border-primary-100">
-                    📍
-                  </div>
-                  <div>
-                    <h4 className="font-display font-semibold text-surface-800 mb-1">Address</h4>
-                    <p className="text-surface-600 text-sm leading-relaxed">
-                      123 Travel Street<br />
-                      Adventure City, AC 12345<br />
-                      United States
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex gap-4 items-start">
-                  <div className="w-12 h-12 bg-primary-50 rounded-2xl flex items-center justify-center text-xl shrink-0 border border-primary-100">
-                    ⏰
-                  </div>
-                  <div>
-                    <h4 className="font-display font-semibold text-surface-800 mb-1">Hours</h4>
-                    <p className="text-surface-600 text-sm leading-relaxed">
-                      Monday - Friday: 9:00 AM - 6:00 PM<br />
-                      Saturday: 10:00 AM - 4:00 PM<br />
-                      Sunday: Closed
-                    </p>
-                  </div>
-                </div>
+                ))}
               </div>
-            </div>
+            )}
 
             {/* Contact Form (3 cols) */}
-            <div className="lg:col-span-3">
+            <div className={details.length ? 'lg:col-span-3' : 'lg:col-span-5'}>
               <form onSubmit={handleSubmit} className="space-y-5 bg-surface-50/50 p-6 sm:p-8 rounded-3xl border border-surface-200/30">
                 <h3 className="font-display font-bold text-xl text-surface-900 mb-4">Send a Message</h3>
                 
@@ -151,6 +116,8 @@ export default function Contact() {
                     onChange={handleInputChange}
                     placeholder="Tell us about your next dream vacation..."
                     rows="5"
+                    minLength={10}
+                    maxLength={3000}
                     required
                     className="w-full px-4 py-3 bg-white border border-surface-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-primary-500 text-sm font-medium"
                   />
@@ -167,18 +134,6 @@ export default function Contact() {
             </div>
           </div>
 
-          {/* Map Mockup */}
-          <div className="border-t border-surface-200/60 pt-10 mt-12">
-            <h3 className="font-display font-bold text-xl text-surface-900 mb-6">Our Headquarters</h3>
-            <div className="bg-surface-100 h-72 rounded-3xl flex flex-col items-center justify-center border border-surface-200/50 relative overflow-hidden">
-              {/* Decorative grid pattern mimicking map */}
-              <div className="absolute inset-0 opacity-10 bg-[linear-gradient(to_right,#808080_1px,transparent_1px),linear-gradient(to_bottom,#808080_1px,transparent_1px)] bg-[size:24px_24px]"></div>
-              
-              <span className="text-2xl sm:text-3xl relative z-10 mb-2">🏢</span>
-              <p className="text-surface-600 font-semibold text-sm relative z-10">TravelHub Global Headquarters Office</p>
-              <p className="text-surface-400 text-xs mt-1 relative z-10">123 Travel Street, Adventure City, AC 12345</p>
-            </div>
-          </div>
         </div>
       </div>
     </div>

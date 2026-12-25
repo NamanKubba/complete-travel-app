@@ -1,25 +1,15 @@
 import express from 'express';
 import {
-  createCustomPackage,
-  updateCustomPackage,
-  getCustomPackage,
-  getAllCustomPackages,
-  submitCustomPackage,
-  deleteCustomPackage,
+  createCustomPackage, deleteCustomPackage, getAllCustomPackages, getCustomPackage, updateLeadStatus,
 } from '../controllers/customPackageController.js';
 import { protect } from '../middleware/auth.js';
+import { requireStaff } from '../middleware/staff.js';
+import { asyncHandler as run } from '../utils/input.js';
 
-const router = express.Router();
-
-// Public
-router.post('/', createCustomPackage);
-router.get('/:id', getCustomPackage);
-router.put('/:id', updateCustomPackage);
-router.post('/:id/submit', submitCustomPackage);
-
-// Admin only
-router.get('/', protect, getAllCustomPackages);
-router.patch('/:id/status', protect, updateCustomPackage);
-router.delete('/:id', protect, deleteCustomPackage);
-
-export default router;
+export default (limits) => express.Router()
+  .post('/', limits.form, run(createCustomPackage))
+  .use(protect, requireStaff)
+  .get('/', run(getAllCustomPackages))
+  .get('/:id', run(getCustomPackage))
+  .patch('/:id/status', run(updateLeadStatus))
+  .delete('/:id', run(deleteCustomPackage));

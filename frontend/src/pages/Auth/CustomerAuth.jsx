@@ -46,6 +46,7 @@ export default function CustomerAuth() {
   // Register
   const handleRegister = async (e) => {
     e.preventDefault(); setError('');
+    if (form.password.length < 10) { setError('Password must be at least 10 characters'); return; }
     if (form.password !== form.confirmPassword) { setError('Passwords do not match'); return; }
     setLoading(true);
     try {
@@ -98,13 +99,10 @@ export default function CustomerAuth() {
     try {
       await forgotPassword({ email: form.email });
       setPendingEmail(form.email);
-      setSuccess('Reset code sent! Check your email.');
+      setSuccess('If this email has an account, a code is on its way.');
       setMode('reset-otp'); setOtp(['', '', '', '', '', '']); startCooldown();
     } catch (err) {
-      setError(
-        err.response?.data?.message ||
-        'Backend server is not running. Start the backend with: cd backend && npm run dev'
-      );
+      setError(err.response?.data?.message || 'We could not send the code. Please try again shortly.');
     }
     finally { setLoading(false); }
   };
@@ -113,7 +111,7 @@ export default function CustomerAuth() {
   const handleResetPassword = async (e) => {
     e.preventDefault(); setError('');
     if (newPwd !== confirmNewPwd) { setError('Passwords do not match'); return; }
-    if (newPwd.length < 6) { setError('Password must be at least 6 characters'); return; }
+    if (newPwd.length < 10) { setError('Password must be at least 10 characters'); return; }
     setLoading(true);
     try {
       const res = await resetPassword({ email: pendingEmail, otp: resetOtpCode, newPassword: newPwd });
@@ -137,7 +135,7 @@ export default function CustomerAuth() {
       const isReset = mode === 'reset-otp';
       await resendUserOTP({ email: pendingEmail, name: form.name, type: isReset ? 'reset' : 'register' });
       setOtp(['', '', '', '', '', '']); otpRefs.current[0]?.focus(); startCooldown();
-    } catch { setError('Failed to resend'); }
+    } catch (err) { setError(err.response?.data?.message || 'Failed to resend'); }
     finally { setResending(false); }
   };
 
@@ -153,7 +151,7 @@ export default function CustomerAuth() {
           <KeyRound className="w-7 h-7 text-primary-600" />
         </div>
         <h2 className="font-display font-bold text-xl text-surface-900">{title}</h2>
-        <p className="text-surface-500 text-sm mt-1.5">Code sent to <strong className="text-surface-800">{pendingEmail}</strong></p>
+        <p className="text-surface-500 text-sm mt-1.5">Enter the code for <strong className="text-surface-800">{pendingEmail}</strong></p>
         {subtitle && <p className="text-surface-400 text-xs mt-1">{subtitle}</p>}
       </div>
       <div className="flex justify-center gap-2 sm:gap-3 mb-5" onPaste={handleOtpPaste}>
@@ -200,22 +198,12 @@ export default function CustomerAuth() {
 
           {/* OTP — Register */}
           {mode === 'otp' && (
-            <OTPBoxes
-              title="Check Your Email"
-              subtitle="Enter the 6-digit verification code"
-              onVerify={handleVerifyOTP}
-              onBack={() => setMode('register')}
-            />
+            OTPBoxes({ title: 'Check Your Email', subtitle: 'Enter the 6-digit verification code', onVerify: handleVerifyOTP, onBack: () => setMode('register') })
           )}
 
           {/* OTP — Reset Password */}
           {mode === 'reset-otp' && (
-            <OTPBoxes
-              title="Password Reset Code"
-              subtitle="Enter the code to continue"
-              onVerify={handleVerifyResetOTP}
-              onBack={() => setMode('forgot')}
-            />
+            OTPBoxes({ title: 'Password Reset Code', subtitle: 'Enter the code to continue', onVerify: handleVerifyResetOTP, onBack: () => setMode('forgot') })
           )}
 
           {/* Reset Password form */}

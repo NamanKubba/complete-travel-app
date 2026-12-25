@@ -1,75 +1,20 @@
 import TripTheme from '../models/TripTheme.js';
-import { tripThemes as mockTripThemes } from '../data/mockData.js';
+import { tripThemes as sampleThemes } from '../data/mockData.js';
+import { httpError, isDbConnected, objectId, pick } from '../utils/input.js';
 
-const isDbConnected = () => TripTheme.db.readyState === 1;
+const fields = ['name', 'description', 'icon', 'suggestedDestinations', 'avgDuration', 'avgBudget', 'features', 'image'];
 
-export const getAllTripThemes = async (req, res, next) => {
-  try {
-    if (!isDbConnected()) {
-      return res.status(200).json({
-        success: true,
-        count: mockTripThemes.length,
-        data: mockTripThemes,
-      });
-    }
-
-    const themes = await TripTheme.find().populate('suggestedDestinations');
-
-    res.status(200).json({
-      success: true,
-      count: themes.length,
-      data: themes,
-    });
-  } catch (error) {
-    next(error);
-  }
+export const getAllTripThemes = async (_req, res) => {
+  const data = isDbConnected() ? await TripTheme.find().populate('suggestedDestinations') : sampleThemes;
+  res.json({ success: true, count: data.length, data });
 };
 
-export const getTripThemeById = async (req, res, next) => {
-  try {
-    if (!isDbConnected()) {
-      const theme = mockTripThemes.find(item => item._id === req.params.id);
-
-      if (!theme) {
-        return res.status(404).json({
-          success: false,
-          message: 'Trip theme not found',
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: theme,
-      });
-    }
-
-    const theme = await TripTheme.findById(req.params.id).populate('suggestedDestinations');
-
-    if (!theme) {
-      return res.status(404).json({
-        success: false,
-        message: 'Trip theme not found',
-      });
-    }
-
-    res.status(200).json({
-      success: true,
-      data: theme,
-    });
-  } catch (error) {
-    next(error);
-  }
+export const getTripThemeById = async (req, res) => {
+  const data = await TripTheme.findById(objectId(req.params.id)).populate('suggestedDestinations');
+  if (!data) throw httpError(404, 'Trip theme not found');
+  res.json({ success: true, data });
 };
 
-export const createTripTheme = async (req, res, next) => {
-  try {
-    const theme = await TripTheme.create(req.body);
-
-    res.status(201).json({
-      success: true,
-      data: theme,
-    });
-  } catch (error) {
-    next(error);
-  }
+export const createTripTheme = async (req, res) => {
+  res.status(201).json({ success: true, data: await TripTheme.create(pick(req.body, fields)) });
 };

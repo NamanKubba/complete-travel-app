@@ -1,62 +1,50 @@
 import React, { useState, useEffect } from 'react';
 import { getPackageById, createBooking } from '../services/api';
 import { handleApiError } from '../utils/errorHandler';
-import { useParams, useNavigate } from 'react-router-dom';
+import { formatEstimate, getPackageEstimate, rupees } from '../utils/tripQuotes';
+import { Link, useParams, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { Star, MapPin, Calendar, Users, Heart, Share2, ChevronLeft, Check } from 'lucide-react';
-
-/**
- * PREMIUM PACKAGE DETAILS COMPONENT
- * ✨ Production-Grade Frontend
- * 
- * Features:
- * - Smooth Framer Motion animations
- * - Sticky booking sidebar
- * - Interactive gallery with zoom
- * - Real-time price calculation
- * - Trust badges & social proof
- * - Modal booking form
- * - Fully responsive (mobile-first)
- * - Glassmorphism effects
- * - Micro-interactions
- */
+import { MapPin, Calendar, Share2, ChevronLeft, Check } from 'lucide-react';
+import { contact } from '../config/contact';
 
 const PackageDetails = () => {
   const { id } = useParams();
   const navigate = useNavigate();
   const [pkg, setPkg] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [isFavorite, setIsFavorite] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [attempt, setAttempt] = useState(0);
+  const [shared, setShared] = useState(false);
   const [selectedImage, setSelectedImage] = useState(0);
   const [travelers, setTravelers] = useState(1);
   const [showBookingForm, setShowBookingForm] = useState(false);
 
   useEffect(() => {
     const fetchPackage = async () => {
+      setLoading(true);
+      setLoadError('');
       try {
         const res = await getPackageById(id);
         setPkg(res.data.data);
       } catch (err) {
         console.error('Failed to fetch package:', err);
-        // Fallback mock so UI doesn't blank out if API is down
-        setPkg({
-          _id: id,
-          title: 'Package Details',
-          destination: 'Destination',
-          price: 0,
-          duration: 0,
-          rating: 0,
-          description: 'Package information unavailable. Please try again.',
-          images: ['https://images.unsplash.com/photo-1552733173-892e5e45d11b?w=800&h=500&fit=crop'],
-          highlights: [],
-          itinerary: [],
-        });
+        if (err.response?.status !== 404) setLoadError(handleApiError(err, 'We could not load this package.'));
       } finally {
         setLoading(false);
       }
     };
     fetchPackage();
-  }, [id]);
+  }, [id, attempt]);
+
+  const share = async () => {
+    const url = window.location.href;
+    try {
+      if (navigator.share) { await navigator.share({ title: pkg.title, url }); return; }
+      await navigator.clipboard.writeText(url);
+      setShared(true);
+      setTimeout(() => setShared(false), 2000);
+    } catch { /* The visitor closed the share window. */ }
+  };
 
   if (loading) {
     return (
@@ -74,7 +62,12 @@ const PackageDetails = () => {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <div className="text-center">
-          <h2 className="text-2xl font-bold text-slate-900">Package Not Found</h2>
+          <h2 className="text-2xl font-bold text-slate-900">{loadError || 'Package not found'}</h2>
+          {loadError && (
+            <button onClick={() => setAttempt((n) => n + 1)} className="mt-4 mr-3 px-6 py-2 border border-blue-600 text-blue-700 rounded-lg">
+              Try again
+            </button>
+          )}
           <button
             onClick={() => navigate('/packages')}
             className="mt-4 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700"
@@ -87,7 +80,13 @@ const PackageDetails = () => {
   }
 
   const images = pkg.images?.length ? pkg.images : [pkg.imageUrl || 'https://images.unsplash.com/photo-1552733173-892e5e45d11b?w=800&h=500&fit=crop', ...(pkg.additionalImages || [])];
-  const totalPrice = pkg.price * travelers;
+  const needsQuote = pkg.pricingMode === 'quote';
+  const largestGroup = needsQuote ? 100 : Math.min(pkg.maxGroupSize || 100, 100);
+  const included = pkg.inclusions?.length ? pkg.inclusions : [
+    pkg.includesAccommodation && 'Accommodation', pkg.includesFood && 'Meals', pkg.includesFlights && 'Flights',
+  ].filter(Boolean);
+  const totalPrice = needsQuote ? undefined : pkg.price * travelers;
+  const estimate = needsQuote ? getPackageEstimate(pkg, travelers) : null;
 
   const containerVariants = {
     hidden: { opacity: 0, y: 20 },
@@ -125,21 +124,11 @@ const PackageDetails = () => {
             <motion.button
               whileHover={{ scale: 1.1 }}
               whileTap={{ scale: 0.95 }}
-              onClick={() => setIsFavorite(!isFavorite)}
-              className="p-2.5 rounded-full hover:bg-red-50 transition-colors"
+              onClick={share}
+              aria-label="Share this package"
+              className="p-2.5 rounded-full hover:bg-blue-50 transition-colors flex items-center gap-2 text-sm text-slate-600"
             >
-              <Heart
-                size={24}
-                fill={isFavorite ? 'currentColor' : 'none'}
-                className={isFavorite ? 'text-red-500' : 'text-slate-400'}
-              />
-            </motion.button>
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.95 }}
-              className="p-2.5 rounded-full hover:bg-blue-50 transition-colors"
-            >
-              <Share2 size={24} className="text-slate-400" />
+              {shared && 'Link copied'}<Share2 size={24} className="text-slate-400" />
             </motion.button>
           </div>
         </div>
@@ -168,15 +157,6 @@ const PackageDetails = () => {
                   className="w-full h-full object-cover"
                 />
 
-                {/* Rating Badge - Glassmorphism */}
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.8 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  className="absolute top-6 right-6 bg-white/90 backdrop-blur-md rounded-full px-5 py-3 flex items-center gap-2.5 shadow-lg border border-white/20"
-                >
-                  <Star size={18} className="text-yellow-400" fill="currentColor" />
-                  <span className="font-bold text-slate-900">{pkg.rating}</span>
-                </motion.div>
               </div>
 
               {/* Thumbnail Gallery */}
@@ -234,62 +214,33 @@ const PackageDetails = () => {
               <p className="text-slate-700 leading-relaxed text-sm sm:text-base lg:text-lg">{pkg.description}</p>
             </motion.div>
 
-            {/* What's Included */}
-            <motion.div variants={itemVariants}>
-              <h2 className="text-2xl font-bold text-slate-900 mb-6">What's Included</h2>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {[
-                  'Luxury Accommodation',
-                  'Daily Breakfast',
-                  'Airport Transfers',
-                  'Guided Tours',
-                  'Travel Insurance',
-                  '24/7 Support',
-                ].map((item, idx) => (
-                  <motion.div
-                    key={idx}
-                    initial={{ opacity: 0, x: -20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: idx * 0.06 }}
-                    whileHover={{ x: 4 }}
-                    className="flex items-center gap-4 p-4 bg-white rounded-xl shadow-sm hover:shadow-md border border-slate-200/50 transition-all"
-                  >
-                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center flex-shrink-0">
-                      <Check size={18} className="text-white" />
-                    </div>
-                    <span className="text-slate-700 font-medium">{item}</span>
-                  </motion.div>
-                ))}
-              </div>
-            </motion.div>
+            {pkg.highlights?.length > 0 && <DetailList title="Highlights" items={pkg.highlights} />}
+            {!needsQuote && (included.length > 0
+              ? <DetailList title="What's Included" items={included} />
+              : <p className="text-slate-700">Our team will confirm what is included before you book.</p>)}
+            {!needsQuote && pkg.exclusions?.length > 0 && (
+              <section>
+                <h2 className="text-2xl font-bold text-slate-900 mb-4">Not included</h2>
+                <ul className="list-disc pl-5 space-y-1 text-slate-700">{pkg.exclusions.map((item) => <li key={item}>{item}</li>)}</ul>
+              </section>
+            )}
 
-            {/* Itinerary */}
-            <motion.div variants={itemVariants}>
+            <section>
               <h2 className="text-2xl font-bold text-slate-900 mb-6">Day-by-Day Itinerary</h2>
-              <div className="space-y-3">
-                {[
-                  'Day 1: Arrival & City Tour',
-                  'Day 2: Beach Activities & Water Sports',
-                  'Day 3: Temple Exploration & Culture',
-                  'Day 4: Adventure & Nature Hike',
-                  'Day 5: Relaxation & Departure',
-                ].map((day, idx) => (
-                  <motion.div
-                    key={idx}
-                    initial={{ opacity: 0, x: -20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: idx * 0.06 }}
-                    whileHover={{ x: 4, y: -2 }}
-                    className="flex items-center gap-4 p-5 bg-gradient-to-r from-white to-blue-50/30 rounded-xl shadow-sm hover:shadow-lg border border-slate-200/50 transition-all"
-                  >
-                    <div className="w-12 h-12 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center text-white font-bold text-sm flex-shrink-0">
-                      {idx + 1}
-                    </div>
-                    <span className="text-slate-700 font-medium">{day}</span>
-                  </motion.div>
-                ))}
-              </div>
-            </motion.div>
+              {pkg.itinerary?.length > 0 ? (
+                <ol className="space-y-3">
+                  {pkg.itinerary.map((day, idx) => (
+                    <li key={day._id || idx} className="flex gap-4 p-5 bg-white rounded-xl shadow-sm border border-slate-200/50">
+                      <span className="w-12 h-12 rounded-full bg-blue-600 flex items-center justify-center text-white font-bold text-sm shrink-0">{day.day || idx + 1}</span>
+                      <div>
+                        <p className="font-semibold text-slate-900">{day.title || `Day ${day.day || idx + 1}`}</p>
+                        {day.description && <p className="mt-1 text-slate-700 whitespace-pre-line">{day.description}</p>}
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              ) : <p className="text-slate-700">Our team will share the day-by-day plan when they contact you.</p>}
+            </section>
           </div>
 
           {/* Right Column: Booking Card */}
@@ -302,10 +253,11 @@ const PackageDetails = () => {
               >
                 <div className="space-y-6">
                   <div>
-                    <p className="text-blue-100 text-sm font-medium mb-1">Total Price</p>
+                    <p className="text-blue-100 text-sm font-medium mb-1">{needsQuote ? 'Estimated group total' : 'Total Price'}</p>
                     <div className="flex items-baseline gap-2">
-                      <span className="text-3xl sm:text-4xl lg:text-5xl font-bold">${totalPrice.toFixed(0)}</span>
-                      <span className="text-blue-100">/ total</span>
+                      <span className="text-2xl sm:text-3xl font-bold">
+                        {needsQuote ? (estimate ? formatEstimate(estimate) : 'Ask for a quote') : rupees(totalPrice)}
+                      </span>
                     </div>
                   </div>
 
@@ -318,9 +270,16 @@ const PackageDetails = () => {
                       <span className="font-semibold">{pkg.duration} Days</span>
                     </div>
                     <div className="flex items-center justify-between text-blue-100">
-                      <span>Per Person</span>
-                      <span className="font-semibold">${pkg.price}</span>
+                      <span>{needsQuote ? 'Departure city' : 'Per Person'}</span>
+                      <span className="font-semibold">{needsQuote ? pkg.quote.origin : rupees(pkg.price)}</span>
                     </div>
+                    {needsQuote && (
+                      <div className="space-y-2 text-sm text-blue-100">
+                        <p><strong>Includes</strong> {pkg.quote.inclusions}</p>
+                        {pkg.quote.exclusions && <p><strong>Extra costs</strong> {pkg.quote.exclusions}</p>}
+                        <p>{pkg.quote.priceNotes || 'Your consultant will confirm availability and the final price.'}</p>
+                      </div>
+                    )}
                   </div>
 
                   {/* Traveler Counter */}
@@ -337,7 +296,7 @@ const PackageDetails = () => {
                       <span className="flex-1 text-center font-bold text-lg">{travelers}</span>
                       <motion.button
                         whileTap={{ scale: 0.9 }}
-                        onClick={() => setTravelers(travelers + 1)}
+                        onClick={() => setTravelers(Math.min(largestGroup, travelers + 1))}
                         className="w-10 h-10 rounded-lg bg-blue-400 hover:bg-blue-300 transition-colors flex items-center justify-center font-bold text-lg"
                       >
                         +
@@ -348,35 +307,25 @@ const PackageDetails = () => {
                   <motion.button
                     whileHover={{ scale: 1.03 }}
                     whileTap={{ scale: 0.97 }}
-                    onClick={() => setShowBookingForm(true)}
+                    onClick={() => needsQuote ? navigate(`/find-trip?package=${pkg._id}`, { state: { travelers } }) : setShowBookingForm(true)}
                     className="w-full bg-white text-blue-700 font-bold py-3.5 rounded-xl hover:bg-blue-50 transition-all shadow-lg hover:shadow-xl"
                   >
-                    Book This Trip
+                    {needsQuote ? 'Get my quote' : 'Request This Trip'}
                   </motion.button>
+                  {needsQuote && (
+                    <Link to={`/custom-trip?package=${pkg._id}`} state={{ travelers, source: 'package' }}
+                      className="block text-center text-sm font-semibold text-white hover:underline">
+                      Customize this trip
+                    </Link>
+                  )}
                 </div>
               </motion.div>
 
-              {/* Trust Badges */}
-              <div className="space-y-3">
-                {[
-                  { emoji: '✓', text: 'Free Cancellation' },
-                  { emoji: '🛡️', text: 'Secure Payment' },
-                  { emoji: '⭐', text: '4,892 Happy Travelers' },
-                  { emoji: '🎖️', text: 'Award-Winning Package' },
-                ].map((badge, idx) => (
-                  <motion.div
-                    key={idx}
-                    initial={{ opacity: 0, x: 20 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: 0.3 + idx * 0.08 }}
-                    whileHover={{ x: 4 }}
-                    className="flex items-center gap-4 p-4 bg-white rounded-xl shadow-sm hover:shadow-md border border-slate-200/50 transition-all"
-                  >
-                    <span className="text-2xl">{badge.emoji}</span>
-                    <span className="text-sm font-medium text-slate-700">{badge.text}</span>
-                  </motion.div>
-                ))}
-              </div>
+              {!needsQuote && (
+                <p className="p-4 bg-white rounded-xl border border-slate-200/50 text-sm text-slate-700">
+                  You do not pay now. Our team checks availability and contacts you to confirm.
+                </p>
+              )}
 
               {/* Contact Card */}
               <motion.div
@@ -388,7 +337,8 @@ const PackageDetails = () => {
               >
                 <p className="text-sm font-semibold text-slate-900 mb-2">Need Assistance?</p>
                 <p className="text-sm text-slate-600">
-                  Contact us: <span className="font-bold text-slate-900">+1-800-TRAVEL-1</span>
+                  {contact.phone && <a href={`tel:${contact.phone.replace(/[^+\d]/g, '')}`} className="block font-bold text-slate-900">{contact.phone}</a>}
+                  <Link to="/contact" className="font-bold text-slate-900 underline">Send us a message</Link>
                 </p>
               </motion.div>
             </div>
@@ -397,7 +347,7 @@ const PackageDetails = () => {
       </div>
 
       {/* Booking Modal */}
-      {showBookingForm && (
+      {showBookingForm && !needsQuote && (
         <BookingModal
           pkg={pkg}
           travelers={travelers}
@@ -409,7 +359,21 @@ const PackageDetails = () => {
   );
 };
 
-// Premium Booking Modal Component
+const DetailList = ({ title, items }) => (
+  <section>
+    <h2 className="text-2xl font-bold text-slate-900 mb-6">{title}</h2>
+    <ul className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {items.map((item, idx) => (
+        <li key={idx} className="flex items-center gap-4 p-4 bg-white rounded-xl shadow-sm border border-slate-200/50">
+          <span className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center shrink-0"><Check size={18} className="text-white" /></span>
+          <span className="text-slate-700 font-medium">{item}</span>
+        </li>
+      ))}
+    </ul>
+  </section>
+);
+
+
 const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
   const [formData, setFormData] = useState({
     customerName: '',
@@ -425,26 +389,24 @@ const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
   };
 
   const [bookingError, setBookingError] = useState('');
-  const [bookingSuccess, setBookingSuccess] = useState(false);
+  const [bookingReference, setBookingReference] = useState('');
+  const today = new Date().toISOString().slice(0, 10);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsSubmitting(true);
     setBookingError('');
     try {
-      await createBooking({
+      const response = await createBooking({
         packageId: pkg._id,
-        packageTitle: pkg.title,
         customerName: formData.customerName,
         customerEmail: formData.customerEmail,
         customerPhone: formData.customerPhone,
         numberOfTravelers: travelers,
         travelDate: formData.travelDate,
         specialRequests: formData.specialRequests || '',
-        totalPrice,
       });
-      setBookingSuccess(true);
-      setTimeout(() => onClose(), 2500);
+      setBookingReference(response.data.data.reference);
     } catch (err) {
       setBookingError(handleApiError(err, 'Booking failed. Please try again.'));
     } finally {
@@ -467,9 +429,15 @@ const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
         onClick={(e) => e.stopPropagation()}
         className="bg-white rounded-t-3xl sm:rounded-3xl max-w-md w-full p-5 sm:p-8 shadow-2xl border border-slate-200/50 max-h-[90vh] overflow-y-auto"
       >
-        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mb-5">Complete Your Booking</h2>
+        <h2 className="text-xl sm:text-2xl font-bold text-slate-900 mb-5">{bookingReference ? 'Request received' : 'Request this trip'}</h2>
 
-        <form onSubmit={handleSubmit} className="space-y-5">
+        {bookingReference ? (
+          <div role="status" className="space-y-4 text-slate-700">
+            <p>Your trip is not confirmed yet. Our team will check availability and contact you.</p>
+            <p className="text-sm">Reference: <strong className="break-all">{bookingReference}</strong></p>
+            <button type="button" onClick={onClose} className="w-full px-4 py-3 bg-blue-600 text-white font-semibold rounded-xl">Done</button>
+          </div>
+        ) : <form onSubmit={handleSubmit} className="space-y-5">
           {/* Form Fields */}
           <div>
             <label className="block text-sm font-semibold text-slate-700 mb-2.5">Full Name</label>
@@ -480,7 +448,7 @@ const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
               value={formData.customerName}
               onChange={handleChange}
               className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all"
-              placeholder="John Doe"
+              placeholder="Your full name"
               required
             />
           </div>
@@ -508,7 +476,7 @@ const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
               value={formData.customerPhone}
               onChange={handleChange}
               className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all"
-              placeholder="+1 (555) 123-4567"
+              placeholder="+91 98765 43210"
               required
             />
           </div>
@@ -519,6 +487,7 @@ const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
               whileFocus={{ scale: 1.02 }}
               type="date"
               name="travelDate"
+              min={today}
               value={formData.travelDate}
               onChange={handleChange}
               className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all"
@@ -531,15 +500,15 @@ const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
             <div className="space-y-3 text-sm">
               <div className="flex justify-between text-slate-700">
                 <span>Price per person:</span>
-                <span className="font-semibold">${pkg.price}</span>
+                <span className="font-semibold">{rupees(pkg.price)}</span>
               </div>
               <div className="flex justify-between text-slate-700">
                 <span>Number of travelers:</span>
                 <span className="font-semibold">×{travelers}</span>
               </div>
               <div className="border-t border-slate-300 pt-3 flex justify-between font-bold text-slate-900 text-base">
-                <span>Total Amount:</span>
-                <span className="text-blue-600">${totalPrice.toFixed(0)}</span>
+                <span>Total price:</span>
+                <span className="text-blue-600">{rupees(totalPrice)}</span>
               </div>
             </div>
           </div>
@@ -552,16 +521,12 @@ const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
               value={formData.specialRequests || ''}
               onChange={handleChange}
               rows={2}
+              maxLength={500}
               className="w-full px-4 py-3 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition-all resize-none"
               placeholder="Dietary requirements, room preferences..."
             />
           </div>
 
-          {bookingSuccess && (
-            <div className="p-4 bg-green-50 border border-green-200 text-green-700 rounded-xl font-semibold text-sm text-center">
-              ✅ Booking confirmed! Check your email for details.
-            </div>
-          )}
           {bookingError && (
             <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm">
               {bookingError}
@@ -586,10 +551,10 @@ const BookingModal = ({ pkg, travelers, totalPrice, onClose }) => {
               disabled={isSubmitting}
               className="flex-1 px-4 py-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-semibold rounded-xl hover:shadow-lg disabled:opacity-50 transition-all"
             >
-              {isSubmitting ? 'Processing...' : 'Confirm Booking'}
+              {isSubmitting ? 'Sending...' : 'Send request'}
             </motion.button>
           </div>
-        </form>
+        </form>}
       </motion.div>
     </motion.div>
   );

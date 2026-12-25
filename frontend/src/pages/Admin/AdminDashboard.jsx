@@ -6,9 +6,11 @@ import {
   getAllCustomPackages, updateCustomPackageStatus,
   updateBookingStatus, createDestinationWithImage, updateDestinationWithImage,
   deleteDestination, createPackageWithImages, updatePackageWithImages,
-  deletePackage, getAllPackages,
+  deletePackage, getAllPackages, fetchAllPages, getContactMessages, updateContactMessage,
 } from '../../services/api';
 import Loading from '../../components/common/Loading';
+import PackageQuoteFields, { emptyQuote } from './PackageQuoteFields';
+import { formatEstimate, packagePriceLabel, rupees } from '../../utils/tripQuotes';
 import {
   LayoutDashboard, Users, BookOpen, Settings, MapPin,
   LogOut, Phone, Mail, MessageCircle, Trash2, Eye,
@@ -18,6 +20,8 @@ import {
 
 const STATUS_COLORS = {
   submitted: 'bg-amber-100 text-amber-700 border-amber-200',
+  contacted: 'bg-blue-100 text-blue-700 border-blue-200',
+  quoted: 'bg-purple-100 text-purple-700 border-purple-200',
   confirmed: 'bg-emerald-100 text-emerald-700 border-emerald-200',
   cancelled: 'bg-red-100 text-red-600 border-red-200',
   pending:   'bg-amber-100 text-amber-700 border-amber-200',
@@ -26,13 +30,14 @@ const STATUS_COLORS = {
 
 const CATEGORIES = ['Domestic','International','Honeymoon','Adventure','Luxury','Family','Cultural','Beach','Budget'];
 const DIFFICULTIES = ['Easy','Moderate','Hard'];
-const LEAD_STATUSES = ['submitted','confirmed','cancelled'];
+const LEAD_STATUSES = ['submitted', 'contacted', 'quoted', 'confirmed', 'cancelled'];
 
 const emptyPkg = {
   title:'', shortDescription:'', description:'', category:'Domestic',
-  destination:'', price:'', duration:'', rating:'4.5', reviews:'0',
+  destination:'', price:'', duration:'', 
   difficulty:'Easy', maxGroupSize:'15', includesFood: false, includesAccommodation: true,
-  highlights:'', activities:'',
+  highlights:'', inclusions:'', exclusions:'', includesFlights: false, itinerary: [],
+  pricingMode: 'fixed', quote: emptyQuote,
 };
 
 const emptyDest = {
@@ -43,7 +48,7 @@ const emptyDest = {
 
 export default function AdminDashboard() {
   const navigate = useNavigate();
-  const { isAuthenticated, logout, user } = useAuth();
+  const { isAuthenticated, isAdmin, loading: authLoading, logout, user } = useAuth();
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [stats, setStats]         = useState(null);
@@ -52,12 +57,16 @@ export default function AdminDashboard() {
   const [destinations, setDestinations] = useState([]);
   const [packages, setPackages]   = useState([]);
   const [loading, setLoading]     = useState(true);
+  const [messages, setMessages]   = useState([]);
+  const [failedLoads, setFailedLoads] = useState([]);
 
   // Leads
   const [selectedLead, setSelectedLead]         = useState(null);
   const [leadSearch, setLeadSearch]             = useState('');
   const [leadStatusFilter, setLeadStatusFilter] = useState('all');
   const [updatingStatus, setUpdatingStatus]     = useState(null);
+  const [quoteTotal, setQuoteTotal] = useState('');
+  const [quoteNotes, setQuoteNotes] = useState('');
 
   // Package form
   const [pkgForm, setPkgForm]         = useState(emptyPkg);
@@ -76,41 +85,71 @@ export default function AdminDashboard() {
   const [destLoading, setDestLoading]     = useState(false);
 
   useEffect(() => {
-    if (!isAuthenticated) { navigate('/admin/login'); return; }
+    if (authLoading) return;
+    if (!isAuthenticated || !isAdmin) { navigate('/admin/login'); return; }
     fetchAll();
-  }, [isAuthenticated]);
+  }, [authLoading, isAuthenticated, isAdmin]);
+
+  useEffect(() => {
+    setQuoteTotal(selectedLead?.quotedTotal ?? '');
+    setQuoteNotes(selectedLead?.quoteNotes || '');
+  }, [selectedLead?._id, selectedLead?.quotedTotal, selectedLead?.quoteNotes]);
 
   const fetchAll = async () => {
     setLoading(true);
-    try {
-      const [statsRes, bookingsRes, leadsRes, destRes, pkgRes] = await Promise.all([
-        getDashboardStats().catch(() => ({ data: { data: {} } })),
-        getAllBookings({ limit: 0 }).catch(() => ({ data: { data: [] } })),
-        getAllCustomPackages({ limit: 0 }).catch(() => ({ data: { data: [] } })),
-        getAllDestinations().catch(() => ({ data: { data: [] } })),
-        getAllPackages({ limit: 0 }).catch(() => ({ data: { data: [] } })),
-      ]);
-      setStats(statsRes.data.data || {});
-      setBookings(bookingsRes.data.data || []);
-      setLeads(leadsRes.data.data || []);
-      setDestinations(destRes.data.data || []);
-      setPackages(pkgRes.data.data || []);
-    } catch (e) { console.error(e); }
-    finally { setLoading(false); }
+    const loads = [
+      ['dashboard totals', async () => setStats((await getDashboardStats()).data.data)],
+      ['bookings', async () => setBookings(await fetchAllPages(getAllBookings))],
+      ['leads', async () => setLeads(await fetchAllPages(getAllCustomPackages))],
+      ['destinations', async () => setDestinations((await getAllDestinations()).data.data)],
+      ['packages', async () => setPackages(await fetchAllPages(getAllPackages))],
+      ['messages', async () => setMessages(await fetchAllPages(getContactMessages))],
+    ];
+    const results = await Promise.allSettled(loads.map(([, load]) => load()));
+    setFailedLoads(loads.filter((_, index) => results[index].status === 'rejected').map(([name]) => name));
+    setLoading(false);
   };
+
+  const changeBookingStatus = async (booking, status) => {
+    try {
+      const { data } = await updateBookingStatus(booking._id, status);
+      setBookings((prev) => prev.map((item) => item._id === booking._id ? data.data : item));
+    } catch (error) { alert(error.response?.data?.message || 'Failed to update the booking'); }
+  };
+
+  const changeMessageStatus = async (message, status) => {
+    try {
+      const { data } = await updateContactMessage(message._id, status);
+      setMessages((prev) => prev.map((item) => item._id === message._id ? data.data : item));
+    } catch (error) { alert(error.response?.data?.message || 'Failed to update the message'); }
+  };
+
 
   /* ── Lead helpers ── */
   const getLeadName  = l => l.customerName  || l.specialRequests?.match(/Name:\s*([^|]+)/)?.[1]?.trim()  || '—';
   const getLeadPhone = l => l.customerPhone || l.specialRequests?.match(/Phone:\s*([^|]+)/)?.[1]?.trim() || '—';
   const getLeadEmail = l => l.customerEmail || l.specialRequests?.match(/Email:\s*([^|]+)/)?.[1]?.trim() || '—';
+  const getLeadWhatsApp = l => l.customerWhatsApp || l.specialRequests?.match(/WhatsApp:\s*([^|]+)/)?.[1]?.trim() || getLeadPhone(l);
+  const followUp = (lead) => {
+    const greeting = `Hi ${getLeadName(lead)}, about your TravelHub trip to ${lead.destinations.map((stop) => stop.name).join(', ')}.`;
+    if (lead.quotedTotal == null) return greeting;
+    return [greeting, `Your final quote is ${rupees(lead.quotedTotal)} total for ${lead.numberOfTravelers} travelers.`, lead.quoteNotes]
+      .filter(Boolean).join('\n\n');
+  };
 
   const handleLeadStatus = async (lead, status) => {
+    if (status === 'quoted' && (quoteTotal === '' || !Number.isSafeInteger(Number(quoteTotal)) || Number(quoteTotal) < 0)) {
+      alert('Enter the final quote total in whole rupees.'); return;
+    }
     setUpdatingStatus(lead._id);
     try {
-      await updateCustomPackageStatus(lead._id, status);
-      setLeads(prev => prev.map(l => l._id === lead._id ? { ...l, status } : l));
-      if (selectedLead?._id === lead._id) setSelectedLead(p => ({ ...p, status }));
-    } catch { alert('Failed to update status'); }
+      const response = await updateCustomPackageStatus(lead._id, status, status === 'quoted'
+        ? { quotedTotal: Number(quoteTotal), quoteNotes }
+        : undefined);
+      const updatedLead = response.data.data;
+      setLeads(prev => prev.map(l => l._id === lead._id ? updatedLead : l));
+      setSelectedLead(previous => previous?._id === lead._id ? updatedLead : previous);
+    } catch (error) { alert(error.response?.data?.message || 'Failed to update status'); }
     finally { setUpdatingStatus(null); }
   };
 
@@ -130,16 +169,31 @@ export default function AdminDashboard() {
   };
 
   const savePkg = async () => {
-    if (!pkgForm.title || !pkgForm.price || !pkgForm.duration) {
-      alert('Title, price and duration are required'); return;
+    if (!pkgForm.title || !pkgForm.duration || (pkgForm.pricingMode === 'fixed' && pkgForm.price === '')) {
+      alert('Enter the title, duration, and pricing details.'); return;
+    }
+    if (pkgForm.pricingMode === 'quote') {
+      const { quote } = pkgForm;
+      if (['min', 'max', 'minTravelers', 'maxTravelers', 'origin', 'validFrom', 'validThrough', 'inclusions']
+        .some((key) => String(quote[key] ?? '').trim() === '') || !quote.experiences.length) {
+        alert('Fill out the price band, traveler counts, dates, departure, inclusions, and at least one experience.'); return;
+      }
     }
     setPkgLoading(true);
     try {
       const fd = new FormData();
-      Object.entries(pkgForm).forEach(([k, v]) => fd.append(k, v));
-      // Convert highlights/activities to arrays
-      if (pkgForm.highlights) fd.set('highlights', JSON.stringify(pkgForm.highlights.split('\n').filter(Boolean)));
-      if (pkgForm.activities) fd.set('activities', JSON.stringify(pkgForm.activities.split('\n').filter(Boolean)));
+      const { quote, itinerary, highlights, inclusions, exclusions, ...fields } = pkgForm;
+      Object.entries(fields).forEach(([k, v]) => {
+        if (k !== 'price' || pkgForm.pricingMode === 'fixed') fd.append(k, v);
+      });
+      if (pkgForm.pricingMode === 'quote') fd.set('quote', JSON.stringify(quote));
+      fd.set('itinerary', JSON.stringify(itinerary.map((day, index) => ({
+        day: index + 1, title: day.title.trim(), description: day.description.trim(),
+      })).filter((day) => day.title || day.description)));
+      const lines = (value) => JSON.stringify(value.split('\n').map((line) => line.trim()).filter(Boolean));
+      fd.set('highlights', lines(highlights));
+      fd.set('inclusions', lines(inclusions));
+      fd.set('exclusions', lines(exclusions));
       pkgImages.forEach(img => fd.append('images', img));
 
       let res;
@@ -164,14 +218,19 @@ export default function AdminDashboard() {
     setPkgForm({
       title: pkg.title || '', shortDescription: pkg.shortDescription || '',
       description: pkg.description || '', category: pkg.category || 'Domestic',
-      destination: pkg.destination || '', price: pkg.price || '',
-      duration: pkg.duration || '', rating: pkg.rating || '4.5',
-      reviews: pkg.reviews || '0', difficulty: pkg.difficulty || 'Easy',
+      destination: pkg.destination || '', price: pkg.price ?? '',
+      duration: pkg.duration || '', 
+      difficulty: pkg.difficulty || 'Easy',
       maxGroupSize: pkg.maxGroupSize || '15',
       includesFood: pkg.includesFood || false,
       includesAccommodation: pkg.includesAccommodation !== false,
       highlights: Array.isArray(pkg.highlights) ? pkg.highlights.join('\n') : '',
-      activities: Array.isArray(pkg.activities) ? pkg.activities.join('\n') : '',
+      inclusions: (pkg.inclusions || []).join('\n'),
+      exclusions: (pkg.exclusions || []).join('\n'),
+      includesFlights: pkg.includesFlights || false,
+      itinerary: (pkg.itinerary || []).map((day) => ({ title: day.title || '', description: day.description || '' })),
+      pricingMode: pkg.pricingMode || 'fixed',
+      quote: pkg.quote ? { ...emptyQuote, ...pkg.quote } : emptyQuote,
     });
     setPkgPreviews(pkg.images || []);
     setEditingPkgId(pkg._id);
@@ -211,6 +270,7 @@ export default function AdminDashboard() {
   const SIDEBAR = [
     { id: 'dashboard',    icon: LayoutDashboard, label: 'Dashboard' },
     { id: 'leads',        icon: Users,           label: `Leads${leads.length ? ` (${leads.length})` : ''}` },
+    { id: 'messages',     icon: Mail,            label: `Messages${messages.some((m) => m.status === 'new') ? ` (${messages.filter((m) => m.status === 'new').length})` : ''}` },
     { id: 'packages',     icon: Package,         label: 'Packages' },
     { id: 'bookings',     icon: BookOpen,        label: 'Bookings' },
     { id: 'destinations', icon: MapPin,          label: 'Destinations' },
@@ -255,6 +315,12 @@ export default function AdminDashboard() {
 
       {/* ── Main ── */}
       <main className="flex-1 overflow-auto p-6">
+        {failedLoads.length > 0 && (
+          <div role="alert" className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+            Could not load: {failedLoads.join(', ')}. These lists may look empty or out of date.
+            <button onClick={fetchAll} className="ml-3 font-bold underline">Try again</button>
+          </div>
+        )}
 
         {/* ════ DASHBOARD ════ */}
         {activeTab === 'dashboard' && (
@@ -386,7 +452,19 @@ export default function AdminDashboard() {
                     <button onClick={()=>setSelectedLead(null)} className="text-primary-300 hover:text-white"><X className="w-4 h-4"/></button>
                   </div>
                   <div className="p-5 space-y-4 max-h-[70vh] overflow-y-auto">
-                    {[{icon:Phone,label:'Phone',val:getLeadPhone(selectedLead)},{icon:MessageCircle,label:'WhatsApp',val:getLeadPhone(selectedLead)},{icon:Mail,label:'Email',val:getLeadEmail(selectedLead)}].map(({icon:Icon,label,val})=>(
+                    {selectedLead.packageId && (
+                      <div className="rounded-xl bg-primary-50 p-3 text-sm text-primary-900">
+                        <p className="font-bold">{selectedLead.packageTitle}</p>
+                        <p>{selectedLead.source === 'discovery' ? 'Trip finder' : 'Package consultation'} · {selectedLead.origin}</p>
+                        {selectedLead.experiences?.length > 0 && <p>{selectedLead.experiences.join(' · ')}</p>}
+                        {selectedLead.budget && <p>Customer budget {rupees(selectedLead.budget)} total</p>}
+                        {selectedLead.requestedDays && <p>Available for {selectedLead.requestedDays} days</p>}
+                        {selectedLead.startDate && <p>Preferred departure {selectedLead.startDate.slice(0, 10)}</p>}
+                        {selectedLead.shownEstimate?.min != null && <p>Estimate shown {formatEstimate(selectedLead.shownEstimate)} total</p>}
+                        {selectedLead.requiresRequote && <p>Review the estimate for this request.</p>}
+                      </div>
+                    )}
+                    {[{icon:Phone,label:'Phone',val:getLeadPhone(selectedLead)},{icon:MessageCircle,label:'WhatsApp',val:getLeadWhatsApp(selectedLead)},{icon:Mail,label:'Email',val:getLeadEmail(selectedLead)}].map(({icon:Icon,label,val})=>(
                       <div key={label} className="flex items-center gap-3 bg-surface-50 rounded-xl p-3">
                         <Icon className="w-4 h-4 text-primary-500 shrink-0"/>
                         <div><p className="text-[10px] text-surface-400 font-bold uppercase tracking-wide">{label}</p><p className="text-sm font-semibold text-surface-800">{val}</p></div>
@@ -395,7 +473,7 @@ export default function AdminDashboard() {
                     <div>
                       <p className="text-[10px] font-bold text-surface-400 uppercase tracking-wider mb-2">Trip Details</p>
                       <div className="grid grid-cols-3 gap-2 mb-3">
-                        {[{val:selectedLead.numberOfTravelers,label:'Travelers'},{val:selectedLead.totalDays,label:'Nights'},{val:new Date(selectedLead.createdAt).toLocaleDateString('en-IN',{day:'numeric',month:'short'}),label:'Submitted'}].map(s=>(
+                        {[{val:selectedLead.numberOfTravelers,label:'Travelers'},{val:selectedLead.totalDays,label:selectedLead.packageId?'Days':'Nights'},{val:new Date(selectedLead.createdAt).toLocaleDateString('en-IN',{day:'numeric',month:'short'}),label:'Submitted'}].map(s=>(
                           <div key={s.label} className="bg-primary-50 rounded-xl p-3 text-center">
                             <p className="font-bold text-primary-700 text-base">{s.val}</p>
                             <p className="text-[10px] text-primary-400">{s.label}</p>
@@ -406,14 +484,26 @@ export default function AdminDashboard() {
                         {selectedLead.destinations?.map((d,i)=>(
                           <div key={i} className="flex items-center justify-between bg-surface-50 px-3 py-2 rounded-lg">
                             <span className="flex items-center gap-2 text-sm text-surface-700 font-medium"><MapPin className="w-3.5 h-3.5 text-primary-400"/>{d.name}</span>
-                            <span className="text-xs text-surface-400">{d.days} nights</span>
+                            <span className="text-xs text-surface-400">{d.days} {selectedLead.packageId ? 'days' : 'nights'}</span>
                           </div>
                         ))}
                       </div>
                     </div>
+                    {selectedLead.customerEmail && selectedLead.customerEmailStatus && selectedLead.customerEmailStatus !== 'sent' && <p className="text-sm font-semibold text-red-700">The customer's email was not sent. Please contact them.</p>}
+                    {selectedLead.specialRequests && <p className="whitespace-pre-wrap text-sm text-surface-700">{selectedLead.specialRequests}</p>}
+                    <label className="grid gap-1 text-sm font-semibold">
+                      Final quote total (₹)
+                      <input type="number" min="0" step="1" value={quoteTotal} onChange={(event) => setQuoteTotal(event.target.value)}
+                        className="rounded-xl border border-surface-200 p-2 text-sm font-normal" />
+                    </label>
+                    <label className="grid gap-1 text-sm font-semibold">
+                      Quote details
+                      <textarea rows={2} maxLength={2000} value={quoteNotes} onChange={(event) => setQuoteNotes(event.target.value)}
+                        className="rounded-xl border border-surface-200 p-2 text-sm font-normal" />
+                    </label>
                     <div>
                       <p className="text-[10px] font-bold text-surface-400 uppercase tracking-wider mb-2">Update Status</p>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap gap-2">
                         {LEAD_STATUSES.map(s=>(
                           <button key={s} onClick={()=>handleLeadStatus(selectedLead,s)} disabled={updatingStatus===selectedLead._id}
                             className={`flex-1 py-2 rounded-xl text-xs font-bold capitalize border-2 transition-all ${selectedLead.status===s?s==='confirmed'?'bg-emerald-500 text-white border-emerald-500':s==='cancelled'?'bg-red-500 text-white border-red-500':'bg-amber-500 text-white border-amber-500':'bg-white text-surface-500 border-surface-200 hover:border-primary-300'}`}>
@@ -423,14 +513,14 @@ export default function AdminDashboard() {
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2 pt-2">
-                      <a href={`https://wa.me/${getLeadPhone(selectedLead).replace(/\D/g,'')}?text=Hi ${getLeadName(selectedLead)}, we received your trip request!`} target="_blank" rel="noreferrer"
+                      {getLeadWhatsApp(selectedLead) !== '—' && <a href={`https://wa.me/${getLeadWhatsApp(selectedLead).replace(/\D/g,'')}?text=${encodeURIComponent(followUp(selectedLead))}`} target="_blank" rel="noreferrer"
                         className="flex items-center justify-center gap-2 bg-green-500 hover:bg-green-600 text-white py-3 rounded-xl font-semibold text-sm">
                         <MessageCircle className="w-4 h-4"/>WhatsApp
-                      </a>
-                      <a href={`mailto:${getLeadEmail(selectedLead)}?subject=Your Custom Trip`}
+                      </a>}
+                      {getLeadEmail(selectedLead) !== '—' && <a href={`mailto:${getLeadEmail(selectedLead)}?subject=Your%20TravelHub%20trip&body=${encodeURIComponent(followUp(selectedLead))}`}
                         className="flex items-center justify-center gap-2 bg-blue-500 hover:bg-blue-600 text-white py-3 rounded-xl font-semibold text-sm">
                         <Mail className="w-4 h-4"/>Email
-                      </a>
+                      </a>}
                     </div>
                   </div>
                 </div>
@@ -478,10 +568,47 @@ export default function AdminDashboard() {
                       {CATEGORIES.map(c=><option key={c}>{c}</option>)}
                     </select>
                   </div>
-                  <div>
+                  <label className="grid gap-1 text-sm font-semibold">Pricing
+                    <select value={pkgForm.pricingMode} onChange={e=>setPkgForm(p=>({...p,pricingMode:e.target.value}))}
+                      className="w-full border border-surface-200 rounded-xl px-4 py-2.5 text-sm">
+                      <option value="fixed">Fixed price per person</option>
+                      <option value="quote">Estimated range and consultation</option>
+                    </select>
+                  </label>
+                  {pkgForm.pricingMode === 'fixed' && <div>
                     <label className="block text-xs font-bold text-surface-500 uppercase tracking-wide mb-1.5">Price (₹) *</label>
                     <input type="number" value={pkgForm.price} onChange={e=>setPkgForm(p=>({...p,price:e.target.value}))}
                       placeholder="25000" className="w-full border border-surface-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-300" />
+                  </div>}
+                  {pkgForm.pricingMode === 'quote' && (
+                    <PackageQuoteFields quote={pkgForm.quote} onChange={(key, value) => setPkgForm((current) => ({
+                      ...current, quote: { ...current.quote, [key]: value },
+                    }))} />
+                  )}
+                  <div className="space-y-3 rounded-xl border border-surface-200 p-4 md:col-span-2">
+                    <p className="text-sm font-semibold">Sample itinerary</p>
+                    {pkgForm.itinerary.map((day, index) => {
+                      const editDay = (key, value) => setPkgForm((current) => ({
+                        ...current, itinerary: current.itinerary.map((entry, i) => i === index ? { ...entry, [key]: value } : entry),
+                      }));
+                      return (
+                        <div key={index} className="grid gap-2 rounded-lg bg-surface-50 p-3">
+                          <label className="grid gap-1 text-sm font-semibold">Day {index + 1}
+                            <input value={day.title} onChange={(event) => editDay('title', event.target.value)}
+                              placeholder="e.g. Lakeside walk and check-in" className="rounded-lg border border-surface-200 p-2 font-normal" />
+                          </label>
+                          <textarea aria-label={`Day ${index + 1} details`} value={day.description} rows={2}
+                            onChange={(event) => editDay('description', event.target.value)}
+                            className="rounded-lg border border-surface-200 p-2 text-sm" />
+                          <button type="button" className="justify-self-start text-sm text-red-700" onClick={() => setPkgForm((current) => ({
+                            ...current, itinerary: current.itinerary.filter((_, i) => i !== index),
+                          }))}>Remove day</button>
+                        </div>
+                      );
+                    })}
+                    <button type="button" className="text-sm font-semibold text-primary-700" onClick={() => setPkgForm((current) => ({
+                      ...current, itinerary: [...current.itinerary, { title: '', description: '' }],
+                    }))}>Add itinerary day</button>
                   </div>
                   <div>
                     <label className="block text-xs font-bold text-surface-500 uppercase tracking-wide mb-1.5">Duration (Days) *</label>
@@ -500,11 +627,6 @@ export default function AdminDashboard() {
                     <input type="number" value={pkgForm.maxGroupSize} onChange={e=>setPkgForm(p=>({...p,maxGroupSize:e.target.value}))}
                       placeholder="15" className="w-full border border-surface-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-300" />
                   </div>
-                  <div>
-                    <label className="block text-xs font-bold text-surface-500 uppercase tracking-wide mb-1.5">Rating</label>
-                    <input type="number" step="0.1" min="1" max="5" value={pkgForm.rating} onChange={e=>setPkgForm(p=>({...p,rating:e.target.value}))}
-                      placeholder="4.5" className="w-full border border-surface-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-300" />
-                  </div>
                   <div className="md:col-span-2">
                     <label className="block text-xs font-bold text-surface-500 uppercase tracking-wide mb-1.5">Short Description</label>
                     <input value={pkgForm.shortDescription} onChange={e=>setPkgForm(p=>({...p,shortDescription:e.target.value}))}
@@ -521,9 +643,14 @@ export default function AdminDashboard() {
                       placeholder={"Dal Lake Houseboat\nGulmarg Gondola\nPahalgam Valley"} className="w-full border border-surface-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-300 resize-none" />
                   </div>
                   <div>
-                    <label className="block text-xs font-bold text-surface-500 uppercase tracking-wide mb-1.5">Activities (one per line)</label>
-                    <textarea value={pkgForm.activities} onChange={e=>setPkgForm(p=>({...p,activities:e.target.value}))} rows={4}
-                      placeholder={"Shikara Ride\nSkiing\nTrekking"} className="w-full border border-surface-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary-300 resize-none" />
+                    <label htmlFor="pkg-inclusions" className="block text-xs font-bold text-surface-500 uppercase tracking-wide mb-1.5">What is included (one per line)</label>
+                    <textarea id="pkg-inclusions" value={pkgForm.inclusions} onChange={e=>setPkgForm(p=>({...p,inclusions:e.target.value}))} rows={4}
+                      placeholder={"3-star hotel\nDaily breakfast\nAirport transfers"} className="w-full border border-surface-200 rounded-xl px-4 py-2.5 text-sm resize-none" />
+                  </div>
+                  <div>
+                    <label htmlFor="pkg-exclusions" className="block text-xs font-bold text-surface-500 uppercase tracking-wide mb-1.5">Not included (one per line)</label>
+                    <textarea id="pkg-exclusions" value={pkgForm.exclusions} onChange={e=>setPkgForm(p=>({...p,exclusions:e.target.value}))} rows={4}
+                      placeholder={"Visa\nTravel insurance"} className="w-full border border-surface-200 rounded-xl px-4 py-2.5 text-sm resize-none" />
                   </div>
                   <div className="md:col-span-2 flex gap-6">
                     <label className="flex items-center gap-2 cursor-pointer">
@@ -533,6 +660,10 @@ export default function AdminDashboard() {
                     <label className="flex items-center gap-2 cursor-pointer">
                       <input type="checkbox" checked={pkgForm.includesFood} onChange={e=>setPkgForm(p=>({...p,includesFood:e.target.checked}))} className="w-4 h-4 rounded accent-primary-600"/>
                       <span className="text-sm font-medium text-surface-700">Includes Food</span>
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox" checked={pkgForm.includesFlights} onChange={e=>setPkgForm(p=>({...p,includesFlights:e.target.checked}))} className="w-4 h-4 rounded accent-primary-600"/>
+                      <span className="text-sm font-medium text-surface-700">Includes Flights</span>
                     </label>
                   </div>
                 </div>
@@ -544,7 +675,7 @@ export default function AdminDashboard() {
                     className="border-2 border-dashed border-surface-200 hover:border-primary-400 rounded-xl p-6 text-center cursor-pointer transition-colors">
                     <Upload className="w-8 h-8 text-surface-300 mx-auto mb-2" />
                     <p className="text-sm text-surface-500 font-medium">Click to upload images</p>
-                    <p className="text-xs text-surface-400 mt-1">JPG, PNG, WebP, AVIF up to 15MB each</p>
+                    <p className="text-xs text-surface-400 mt-1">JPG, PNG, WebP, AVIF up to 10 MB each</p>
                     <input ref={pkgImgRef} type="file" multiple accept="image/*" className="hidden" onChange={handlePkgImageChange} />
                   </div>
                   {pkgPreviews.length > 0 && (
@@ -587,11 +718,10 @@ export default function AdminDashboard() {
                     <h3 className="font-bold text-surface-900 text-sm mb-1 line-clamp-1">{pkg.title}</h3>
                     <p className="text-xs text-surface-400 mb-2 flex items-center gap-2">
                       <span className="flex items-center gap-1"><Clock className="w-3 h-3"/>{pkg.duration}D</span>
-                      <span className="flex items-center gap-1"><Star className="w-3 h-3 fill-amber-400 text-amber-400"/>{pkg.rating}</span>
                       <span className="flex items-center gap-1"><MapPin className="w-3 h-3"/>{pkg.destination}</span>
                     </p>
                     <p className="font-extrabold text-primary-600 text-lg flex items-center mb-3">
-                      <IndianRupee className="w-4 h-4"/>{pkg.price?.toLocaleString('en-IN')}
+                      {packagePriceLabel(pkg)}
                       <span className="text-xs font-normal text-surface-400 ml-1">/person</span>
                     </p>
                     <div className="flex gap-2">
@@ -620,6 +750,33 @@ export default function AdminDashboard() {
           </div>
         )}
 
+        {/* ════ MESSAGES ════ */}
+        {activeTab === 'messages' && (
+          <div>
+            <h1 className="font-bold text-2xl text-surface-900 mb-6">Messages</h1>
+            <div className="space-y-4">
+              {messages.map((message) => (
+                <article key={message._id} className="bg-white rounded-2xl border border-surface-100 shadow-card p-5">
+                  <div className="flex items-start justify-between gap-4">
+                    <div>
+                      <p className="font-bold text-surface-900">{message.name}</p>
+                      <a href={`mailto:${message.email}`} className="text-sm text-primary-700 underline">{message.email}</a>
+                      {message.phone && <p className="text-sm text-surface-600">{message.phone}</p>}
+                      <p className="text-xs text-surface-500">{new Date(message.createdAt).toLocaleString('en-IN')}</p>
+                    </div>
+                    <button onClick={() => changeMessageStatus(message, message.status === 'new' ? 'handled' : 'new')}
+                      className="shrink-0 rounded-xl border border-surface-200 px-4 py-2 text-xs font-bold hover:bg-surface-50">
+                      {message.status === 'new' ? 'Mark as handled' : 'Mark as new'}
+                    </button>
+                  </div>
+                  <p className="mt-3 whitespace-pre-wrap break-words text-sm text-surface-700">{message.message}</p>
+                </article>
+              ))}
+              {messages.length === 0 && <p className="py-12 text-center text-surface-500">No messages yet</p>}
+            </div>
+          </div>
+        )}
+
         {/* ════ BOOKINGS ════ */}
         {activeTab === 'bookings' && (
           <div>
@@ -634,13 +791,13 @@ export default function AdminDashboard() {
                 <tbody className="divide-y divide-surface-50">
                   {bookings.map(b=>(
                     <tr key={b._id} className="hover:bg-surface-50">
-                      <td className="px-4 py-3"><p className="font-semibold">{b.customerName}</p><p className="text-xs text-surface-400">{b.customerEmail}</p></td>
+                      <td className="px-4 py-3"><p className="font-semibold">{b.customerName}</p><p className="text-xs text-surface-400">{b.customerEmail}</p><p className="text-xs text-surface-400">{b.customerPhone}</p>{b.customerEmailStatus && b.customerEmailStatus !== 'sent' && <p className="text-xs font-semibold text-red-700">Customer email not sent. Please call.</p>}</td>
                       <td className="px-4 py-3 text-surface-600 text-xs">{b.packageTitle}</td>
                       <td className="px-4 py-3">{b.numberOfTravelers}</td>
                       <td className="px-4 py-3 text-surface-400 text-xs">{new Date(b.travelDate).toLocaleDateString('en-IN')}</td>
                       <td className="px-4 py-3 font-bold text-emerald-600">₹{b.totalPrice?.toLocaleString('en-IN')}</td>
                       <td className="px-4 py-3">
-                        <select value={b.status} onChange={async e=>{await updateBookingStatus(b._id,e.target.value);setBookings(prev=>prev.map(x=>x._id===b._id?{...x,status:e.target.value}:x));}}
+                        <select value={b.status} onChange={e => changeBookingStatus(b, e.target.value)}
                           className={`px-2 py-1 rounded-lg text-xs font-bold border ${STATUS_COLORS[b.status]||''} cursor-pointer`}>
                           {['pending','confirmed','cancelled'].map(s=><option key={s} value={s}>{s}</option>)}
                         </select>

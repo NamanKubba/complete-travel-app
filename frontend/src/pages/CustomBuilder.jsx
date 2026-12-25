@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useCart } from '../context/CartContext';
-import { createCustomPackage, getAllDestinations } from '../services/api';
+import { createCustomPackage, getAllDestinations, getPackageById } from '../services/api';
+import { estimateRange as getRange, formatEstimate, getPackageEstimate } from '../utils/tripQuotes';
 import {
   Search, X, Plus, Trash2, Share2, Mail,
   MessageCircle, Copy, CheckCheck, MapPin,
@@ -16,7 +17,17 @@ import {
 const fmtRange = (min, max) =>
   `₹${Math.round(min/1000)}k – ₹${Math.round(max/1000)}k`;
 
-const getRange = (exact) => ({ min: Math.round(exact * 0.85), max: Math.round(exact * 1.20) });
+
+function estimateForCart(cart) {
+  const pkg = cart.tripTemplate;
+  if (!pkg) return cart.totalPrice > 0 ? getRange(cart.totalPrice) : null;
+
+  const [stop] = cart.destinations;
+  if (cart.destinations.length !== 1 || stop.name !== pkg.destination ||
+      stop.nights !== Math.max(0, pkg.duration - 1) || cart.budgetType !== 'standard' ||
+      (cart.endDate && cart.endDate !== cart.tripPreferences?.endDate)) return null;
+  return getPackageEstimate(pkg, cart.numberOfTravelers, cart.startDate);
+}
 
 const POPULAR = [
   { name: 'Dubai',       emoji: '🌆', country: 'UAE'         },
@@ -31,59 +42,63 @@ const POPULAR = [
   { name: 'Kerala',      emoji: '🌴', country: 'India'       },
 ];
 
-const BUDGET_OPTIONS = [
-  { id: 'economy',  label: 'Economy',  icon: '🏨', range: '₹2k–5k/night',  desc: 'Budget hotels & guesthouses', multiplier: 1.0 },
-  { id: 'standard', label: 'Standard', icon: '🏩', range: '₹5k–12k/night', desc: '3–4 star hotels',              multiplier: 1.0 },
-  { id: 'luxury',   label: 'Luxury',   icon: '🏰', range: '₹12k+/night',   desc: '5-star & premium resorts',     multiplier: 1.0 },
-];
+const HOTEL_LEVELS = [['economy', 'Economy'], ['standard', 'Standard'], ['luxury', 'Luxury']];
 
 /* ── Lead Capture Modal ─────────────────────────── */
 function QuoteModal({ cart, budgetType, onClose }) {
-  const navigate = useNavigate();
   const [form, setForm] = useState({ name: '', phone: '', whatsapp: '', email: '', requirements: '' });
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState(false);
+  const [requestId] = useState(() => globalThis.crypto?.randomUUID?.());
   const [errors, setErrors] = useState({});
+  const [submitError, setSubmitError] = useState('');
 
   const set = (k, v) => { setForm(prev => ({ ...prev, [k]: v })); setErrors(prev => ({ ...prev, [k]: '' })); };
 
   const validate = () => {
     const e = {};
     if (!form.name.trim())  e.name  = 'Required';
-    if (!form.phone.trim()) e.phone = 'Required';
-    if (!form.email.trim() || !form.email.includes('@')) e.email = 'Valid email required';
+    if (!form.phone.trim() && !form.email.trim()) e.phone = 'Enter a phone number or email';
+    if (form.email.trim() && !form.email.includes('@')) e.email = 'Enter a valid email';
     setErrors(e);
     return Object.keys(e).length === 0;
   };
 
   const submit = async (ev) => {
     ev.preventDefault();
+    if (submitting) return;
     if (!validate()) return;
+    setSubmitError('');
     setSubmitting(true);
     try {
+      const pkg = cart.tripTemplate;
       await createCustomPackage({
+        requestId,
         title: `Quote Request — ${cart.destinations.map(d => d.name).join(', ')}`,
         destinations: cart.destinations.map(d => ({
-          name: d.name, days: d.nights || d.days || 1,
-          costPerDay: d.standardPerNight || d.costPerDay || 0, description: '',
+          name: d.name, days: pkg ? (d.nights == null ? d.days : d.nights + 1) : (d.nights || d.days || 1),
         })),
+        budgetTier: budgetType,
         numberOfTravelers: cart.numberOfTravelers,
         startDate: cart.startDate,
         endDate: cart.endDate,
-        specialRequests: `Name: ${form.name} | Phone: ${form.phone} | WhatsApp: ${form.whatsapp || form.phone} | Email: ${form.email} | Requirements: ${form.requirements}`,
-        userId: 'lead-' + Date.now(),
-        budgetType,
-        leadData: form,
+        customerName: form.name,
+        customerPhone: form.phone,
+        customerWhatsApp: form.whatsapp,
+        customerEmail: form.email,
+        specialRequests: [cart.specialRequests, form.requirements].filter(Boolean).join('\n'),
+        ...(pkg && {
+          packageId: pkg._id, ...cart.tripPreferences, estimateVersion: pkg.updatedAt,
+          requiresRequote: !estimateForCart(cart),
+        }),
       });
       setDone(true);
-      setTimeout(() => { onClose(); navigate('/packages'); }, 4000);
-    } catch {
-      setDone(true);
+    } catch (err) {
+      setSubmitError(err.response?.data?.message || 'We could not save your request. Please try again.');
     } finally { setSubmitting(false); }
   };
 
-  const totalPrice = cart.totalPrice || 0;
-  const range = getRange(totalPrice);
+  const range = estimateForCart(cart);
 
   const inputCls = (k) =>
     `w-full px-4 py-3 bg-surface-50 border ${errors[k] ? 'border-red-400' : 'border-surface-200'} rounded-xl text-sm outline-none focus:border-primary-500 transition-all`;
@@ -124,7 +139,7 @@ function QuoteModal({ cart, budgetType, onClose }) {
                 <span className="flex items-center gap-1"><Users className="w-3 h-3 text-primary-500" />{cart.numberOfTravelers} traveler{cart.numberOfTravelers > 1 ? 's' : ''}</span>
                 <span className="flex items-center gap-1"><Moon className="w-3 h-3 text-primary-500" />{cart.totalDays} nights</span>
                 <span className="flex items-center gap-1 font-bold text-primary-700">
-                  <IndianRupee className="w-3 h-3" />{totalPrice > 0 ? fmtRange(range.min, range.max) : 'TBD'}
+                  <IndianRupee className="w-3 h-3" />{range ? formatEstimate(range) : 'Confirm with our team'}
                 </span>
               </div>
             </div>
@@ -189,8 +204,9 @@ function QuoteModal({ cart, budgetType, onClose }) {
               </button>
 
               <p className="text-xs text-surface-400 text-center">
-                🔒 Your details are secure. No spam, ever. We'll respond within 2 hours.
+                We use your details only to reply about this trip.
               </p>
+              {submitError && <p className="text-sm text-red-700" role="alert">{submitError}</p>}
             </form>
           </div>
         ) : (
@@ -201,7 +217,7 @@ function QuoteModal({ cart, budgetType, onClose }) {
               <CheckCircle className="w-8 h-8 text-emerald-600" />
             </motion.div>
             <h3 className="font-display font-bold text-xl text-surface-900 mb-2">Trip Request Received!</h3>
-            <p className="text-surface-500 text-sm mb-6">Our travel expert will contact you shortly with a customized itinerary and final pricing.</p>
+            <p className="text-surface-500 text-sm mb-6">Our team will contact you with a customized itinerary and final pricing.</p>
 
             <div className="bg-surface-50 rounded-2xl p-4 text-left space-y-2 mb-6">
               {cart.destinations.map((d, i) => (
@@ -214,14 +230,14 @@ function QuoteModal({ cart, budgetType, onClose }) {
                 <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0" />
                 <span className="text-surface-700">{cart.numberOfTravelers} traveler{cart.numberOfTravelers > 1 ? 's' : ''} · {cart.totalDays} nights</span>
               </div>
-              {totalPrice > 0 && (
+              {range && (
                 <div className="flex items-center gap-2 text-sm">
                   <CheckCircle className="w-4 h-4 text-emerald-500 shrink-0" />
-                  <span className="text-surface-700 font-semibold">Budget Range: {fmtRange(range.min, range.max)}</span>
+                  <span className="text-surface-700 font-semibold">Estimated range {formatEstimate(range)}</span>
                 </div>
               )}
             </div>
-            <p className="text-xs text-surface-400">Redirecting in a moment…</p>
+            <button type="button" onClick={onClose} className="btn-primary w-full py-3 rounded-xl text-sm font-bold">Done</button>
           </div>
         )}
       </motion.div>
@@ -233,9 +249,8 @@ function QuoteModal({ cart, budgetType, onClose }) {
 function ShareModal({ cart, onClose }) {
   const [tab, setTab] = useState('whatsapp');
   const [copied, setCopied] = useState(false);
-  const totalPrice = cart.totalPrice || 0;
-  const range = getRange(totalPrice);
-  const text = `✈️ My Trip Plan via TravelHub\n\n📍 Route:\n${cart.destinations.map((d,i) => `  ${i+1}. ${d.name} — ${d.nights||d.days||0} nights`).join('\n')}\n\n👥 Travelers: ${cart.numberOfTravelers}\n🌙 Total Nights: ${cart.totalDays}\n💰 Estimated Budget: ${totalPrice > 0 ? fmtRange(range.min, range.max) : 'TBD'}\n\nPlan yours at TravelHub ✨`;
+  const range = estimateForCart(cart);
+  const text = `✈️ My Trip Plan via TravelHub\n\n📍 Route:\n${cart.destinations.map((d,i) => `  ${i+1}. ${d.name} — ${d.nights ?? d.days ?? 0} nights`).join('\n')}\n\n👥 Travelers: ${cart.numberOfTravelers}\n🌙 Total Nights: ${cart.totalDays}\n💰 Estimated Budget: ${range ? formatEstimate(range) : 'Confirm with TravelHub'}\n\nPlan yours at TravelHub ✨`;
 
   const copy = async () => {
     try { await navigator.clipboard.writeText(text); } catch {}
@@ -290,14 +305,11 @@ function ShareModal({ cart, onClose }) {
 }
 
 /* ── Destination Search ──────────────────────────── */
-function DestSearch({ onSelect }) {
+function DestSearch({ all, onSelect }) {
   const [q, setQ] = useState('');
   const [results, setResults] = useState([]);
-  const [all, setAll] = useState([]);
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
-
-  useEffect(() => { getAllDestinations().then(r => setAll(r.data.data||[])).catch(()=>{}); }, []);
 
   useEffect(() => {
     if (!q.trim()) { setResults([]); setOpen(false); return; }
@@ -458,14 +470,58 @@ function RouteTimeline({ destinations, budgetType, onUpdateNights, onRemove }) {
 export default function CustomBuilder() {
   const { cart, addDestination, removeDestination, setTravelers, setBudgetType, updateCart, clearCart } = useCart();
 
+  const [allDestinations, setAllDestinations] = useState([]);
+  useEffect(() => { getAllDestinations().then(r => setAllDestinations(r.data.data || [])).catch(() => {}); }, []);
+
   const [quoteOpen, setQuoteOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const [templateError, setTemplateError] = useState('');
+  const [params, setParams] = useSearchParams();
+  const location = useLocation();
+  const packageId = params.get('package');
+
+  useEffect(() => {
+    if (!packageId) return;
+    let active = true;
+    setTemplateError('');
+    getPackageById(packageId).then((response) => {
+      if (!active) return;
+      const pkg = response.data.data;
+      if (pkg?.pricingMode !== 'quote') {
+        setTemplateError('This package is no longer available to customize.');
+        return;
+      }
+      if (cart.destinations.length > 0 && !window.confirm('Start a new plan with this package? This replaces the route currently open in the builder.')) {
+        setParams({}, { replace: true });
+        return;
+      }
+      const preferences = location.state || {};
+      const nights = Math.max(0, pkg.duration - 1);
+      updateCart({
+        tripTemplate: pkg,
+        tripPreferences: {
+          origin: preferences.origin || pkg.quote.origin,
+          budget: preferences.budget,
+          styles: preferences.styles,
+          requestedDays: preferences.days,
+          source: preferences.source || 'package',
+        },
+        destinations: [{ name: pkg.destination, nights, days: nights, image: pkg.images?.[0] }],
+        numberOfTravelers: preferences.travelers || pkg.quote.minTravelers,
+        startDate: preferences.startDate || '', endDate: '', budgetType: 'standard', specialRequests: '',
+      });
+      setParams({}, { replace: true });
+    }).catch((err) => {
+      if (active) setTemplateError(err.response?.data?.message || 'Could not load this trip.');
+    });
+    return () => { active = false; };
+  }, [packageId]);
 
   const budgetType = cart.budgetType || 'standard';
   const hasRoute = cart.destinations.length > 0;
   const totalPrice = cart.totalPrice || 0;
-  const range = getRange(totalPrice);
+  const range = estimateForCart(cart);
 
   const handleSelectDest = (dest) => {
     addDestination({
@@ -481,7 +537,9 @@ export default function CustomBuilder() {
   };
 
   const handlePopular = (pop) => {
-    addDestination({ name: pop.name, nights: 2, days: 2, costPerDay: 4000 });
+    const saved = allDestinations.find((dest) => dest.name.toLowerCase() === pop.name.toLowerCase());
+    if (saved) handleSelectDest(saved);
+    else addDestination({ name: pop.name, country: pop.country, nights: 2, days: 2 });
   };
 
   const updateNights = (idx, val) => {
@@ -512,11 +570,30 @@ export default function CustomBuilder() {
             </div>
             <h1 className="font-display font-bold text-3xl lg:text-4xl text-surface-900 mb-2">Custom Trip Builder</h1>
             <p className="text-surface-500 max-w-xl text-sm">Visualize your trip, get a budget estimate, and let our travel experts craft your perfect itinerary.</p>
+            <Link to="/find-trip" className="mt-3 inline-block text-sm font-bold text-primary-700 hover:underline">Not sure where to go? Find a trip that fits</Link>
+            {packageId && !templateError && <p className="mt-3 text-sm text-surface-600" role="status">Loading trip…</p>}
+            {packageId && templateError && <p className="mt-3 text-sm text-red-700" role="alert">{templateError}</p>}
           </motion.div>
         </div>
       </div>
 
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+        {cart.tripTemplate && (
+          <section className="mb-6 rounded-2xl border border-surface-200 bg-white p-5">
+            <h2 className="text-xl font-bold text-surface-900">{cart.tripTemplate.title}</h2>
+            <p className="mt-1 text-sm text-surface-600">Departing from {cart.tripTemplate.quote.origin} · {cart.tripTemplate.duration} days</p>
+            <p className="mt-2 text-sm text-surface-700">Includes {cart.tripTemplate.quote.inclusions}</p>
+            {cart.tripTemplate.quote.exclusions && <p className="mt-1 text-sm text-surface-600">Extra costs include {cart.tripTemplate.quote.exclusions}</p>}
+            {cart.tripTemplate.itinerary?.length > 0 && (
+              <ol className="mt-4 space-y-2 text-sm text-surface-700">
+                {cart.tripTemplate.itinerary.map((day, index) => (
+                  <li key={day._id || index}><strong>Day {day.day || index + 1}</strong> {day.title}{day.description ? ` · ${day.description}` : ''}</li>
+                ))}
+              </ol>
+            )}
+            <p className="mt-3 text-sm text-surface-600">Edit the stops or tell us which activities you’d like to change in your quote request.</p>
+          </section>
+        )}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
 
           {/* ── LEFT ──────────────────────────── */}
@@ -529,7 +606,7 @@ export default function CustomBuilder() {
                 <h2 className="font-display font-bold text-base text-surface-900">Add Your Destinations</h2>
               </div>
 
-              <DestSearch onSelect={handleSelectDest} />
+              <DestSearch all={allDestinations} onSelect={handleSelectDest} />
 
               <div className="mt-4">
                 <p className="text-xs font-bold text-surface-400 uppercase tracking-wider mb-2.5">Popular Destinations</p>
@@ -607,8 +684,15 @@ export default function CustomBuilder() {
                       </div>
                       <div>
                         <label className="text-xs font-bold text-surface-500 block mb-1.5">Number of Travelers</label>
-                        <input type="number" min="1" value={cart.numberOfTravelers} onChange={e => setTravelers(parseInt(e.target.value)||1)}
+                        <input type="number" min="1" value={cart.numberOfTravelers} max="100" onChange={e => setTravelers(Math.min(100, Math.max(1, parseInt(e.target.value) || 1)))}
                           className="w-full px-4 py-2.5 bg-surface-50 border border-surface-200 rounded-xl text-sm outline-none focus:border-primary-500" />
+                      </div>
+                      <div>
+                        <label htmlFor="hotel-level" className="text-xs font-bold text-surface-500 block mb-1.5">Hotel level</label>
+                        <select id="hotel-level" value={budgetType} onChange={e => setBudgetType(e.target.value)}
+                          className="w-full px-4 py-2.5 bg-surface-50 border border-surface-200 rounded-xl text-sm outline-none focus:border-primary-500">
+                          {HOTEL_LEVELS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                        </select>
                       </div>
                       <div>
                         <label className="text-xs font-bold text-surface-500 block mb-1.5">Special Requests</label>
@@ -663,7 +747,14 @@ export default function CustomBuilder() {
                 )}
 
                 {/* Budget Estimate — RANGES ONLY */}
-                {totalPrice > 0 && (
+                {cart.tripTemplate && hasRoute && (
+                  <div className="border-t border-blue-600/50 pt-4">
+                    <p className="text-xs font-bold text-blue-200 uppercase tracking-wider">Estimated group total</p>
+                    <p className="mt-2 text-lg font-bold text-white">{range ? formatEstimate(range) : 'Our team will price your custom trip'}</p>
+                    {range && <p className="mt-1 text-sm text-blue-100">Availability and final price are confirmed by your consultant.</p>}
+                  </div>
+                )}
+                {!cart.tripTemplate && totalPrice > 0 && range && (
                   <div className="border-t border-blue-600/50 pt-4 space-y-2.5">
                     <p className="text-xs font-bold text-blue-200 uppercase tracking-wider">Estimated Budget</p>
 
@@ -692,7 +783,7 @@ export default function CustomBuilder() {
                         initial={{ scale: 1.1, color: '#fbbf24' }}
                         animate={{ scale: 1, color: '#ffffff' }}
                         className="font-display font-extrabold text-2xl">
-                        {fmtRange(range.min, range.max)}
+                        {formatEstimate(range)}
                       </motion.p>
                     </div>
 
@@ -700,10 +791,14 @@ export default function CustomBuilder() {
                     <div className="flex items-start gap-1.5 mt-2 bg-blue-600/30 rounded-xl p-3">
                       <Info className="w-3.5 h-3.5 text-blue-200 shrink-0 mt-0.5" />
                       <p className="text-[10px] text-blue-100 leading-relaxed">
-                        Budget estimate based on current market rates. Final quotation may vary depending on travel dates, hotel availability, seasonality, and selected experiences.
+                        This is an estimate, not a final price. The final quotation may vary depending on travel dates, hotel availability, seasonality, and selected experiences.
                       </p>
                     </div>
                   </div>
+                )}
+
+                {!cart.tripTemplate && hasRoute && totalPrice <= 0 && (
+                  <p className="border-t border-blue-600/50 pt-4 text-sm text-blue-100">Our team will price this trip for you.</p>
                 )}
 
                 {!hasRoute && (
@@ -739,22 +834,6 @@ export default function CustomBuilder() {
                 </button>
               </div>
 
-              {/* Trust badges */}
-              <div className="bg-white border border-surface-200 rounded-2xl p-4 shadow-card">
-                <div className="grid grid-cols-3 gap-3 text-center">
-                  {[
-                    { icon: '⭐', val: '4.8', label: 'Rating' },
-                    { icon: '👥', val: '10k+', label: 'Travelers' },
-                    { icon: '🌍', val: '30+', label: 'Destinations' },
-                  ].map(b => (
-                    <div key={b.label}>
-                      <p className="text-lg">{b.icon}</p>
-                      <p className="font-display font-bold text-surface-900 text-sm">{b.val}</p>
-                      <p className="text-[10px] text-surface-400">{b.label}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
             </div>
           </div>
 

@@ -1,27 +1,20 @@
 import mongoose from 'mongoose';
+import logger from '../utils/logger.js';
 
-const connectDB = async () => {
+const RETRY_DELAY = 10 * 1000;
+
+// Keeps trying, so the server recovers by itself when the database comes back.
+export default async function connectDB() {
   const uri = process.env.MONGODB_URI;
-
-  if (!uri || uri.includes('username:password') || uri.includes('cluster.mongodb.net')) {
-    console.warn('MongoDB URI is not configured. Running with in-memory public data.');
-    return null;
+  if (!uri || uri.includes('username:password')) {
+    logger.warn('MONGODB_URI is not set. Only sample packages and destinations are available.');
+    return;
   }
-
   try {
-    const conn = await mongoose.connect(uri, {
-      useNewUrlParser: true,
-      useUnifiedTopology: true,
-      serverSelectionTimeoutMS: 5000,
-    });
-
-    console.log(`MongoDB Connected: ${conn.connection.host}`);
-    return conn;
+    await mongoose.connect(uri, { serverSelectionTimeoutMS: 5000 });
+    logger.info('MongoDB connected');
   } catch (error) {
-    console.error(`MongoDB connection failed: ${error.message}`);
-    console.warn('Continuing with in-memory public data.');
-    return null;
+    logger.error(`MongoDB connection failed: ${error.message}`);
+    setTimeout(connectDB, RETRY_DELAY).unref();
   }
-};
-
-export default connectDB;
+}

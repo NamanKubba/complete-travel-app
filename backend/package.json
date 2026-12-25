@@ -6,11 +6,12 @@
     "start": "node src/index.js",
     "dev": "node src/index.js",
     "create-admin": "node create-admin.js",
-    "seed-destinations": "node src/seedDestinations.js"
+    "seed-destinations": "node src/seedDestinations.js",
+    "test": "node --test \"test/*.test.js\""
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
-    "cloudinary": "^1.41.3",
+    "cloudinary": "^2.12.1",
     "compression": "^1.8.1",
     "cors": "^2.8.5",
     "dotenv": "^16.0.3",
@@ -19,12 +20,19 @@
     "express-validator": "^7.3.2",
     "helmet": "^8.2.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^7.0.0",
+    "mongoose": "^9.13.6",
     "multer": "^2.1.1",
-    "multer-storage-cloudinary": "^4.0.0",
-    "nodemailer": "^8.0.10",
+    "nodemailer": "^11.1.0",
     "stripe": "^22.2.0",
-    "winston": "^3.19.0",
-    "xss-clean": "^0.1.4"
+    "winston": "^3.19.0"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "^12.1.0"
+  },
+  "overrides": {
+    "qs": "^6.16.1"
+  },
+  "engines": {
+    "node": "22.x"
   }
 }

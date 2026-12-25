@@ -5,6 +5,8 @@ const CartContext = createContext();
 
 const defaultCart = {
   customPackageId: null,
+  tripTemplate: null,
+  tripPreferences: null,
   destinations: [],
   numberOfTravelers: 1,
   startDate: '',
@@ -20,57 +22,39 @@ const defaultCart = {
   specialRequests: '',
 };
 
-/**
- * Pricing engine — calculates all cost breakdowns from destination data.
- *
- * Each destination in cart has:
- *   name, nights, economyPerNight, standardPerNight, luxuryPerNight,
- *   transportCharge, activitiesCharge (from DB lookup)
- *   — OR —
- *   costPerDay (manual fallback for unknown destinations)
- */
+const rateFields = {
+  economy: ['economyPerNight', 'minPrice'],
+  standard: ['standardPerNight', 'avgPrice'],
+  luxury: ['luxuryPerNight', 'maxPrice'],
+};
+
+// Matches the server: every charge is per traveler. The server works out the saved price itself.
+// If any stop has no price on file, there is no estimate and the team prices the trip.
 const calculateTotals = (destinations, travelers, budgetType) => {
-  const totalDays = destinations.reduce((sum, dest) => sum + (dest.nights || dest.days || 0), 0);
+  const totalDays = destinations.reduce((sum, dest) => sum + (dest.nights ?? dest.days ?? 0), 0);
+  const totals = { accommodationTotal: 0, transportTotal: 0, activitiesTotal: 0 };
+  const [main, legacy] = rateFields[budgetType] || rateFields.standard;
+  for (const dest of destinations) {
+    const perNight = dest[main] ?? dest[legacy];
+    if (!Number.isFinite(perNight)) {
+      return { totalDays, totalPrice: 0, accommodationTotal: 0, transportTotal: 0, activitiesTotal: 0 };
+    }
+    totals.accommodationTotal += perNight * (dest.nights ?? dest.days ?? 0) * travelers;
+    totals.transportTotal += (dest.transportCharge ?? 0) * travelers;
+    totals.activitiesTotal += (dest.activitiesCharge ?? 0) * travelers;
+  }
+  return { totalDays, ...totals, totalPrice: totals.accommodationTotal + totals.transportTotal + totals.activitiesTotal };
+};
 
-  let accommodationTotal = 0;
-  let transportTotal = 0;
-  let activitiesTotal = 0;
-
-  destinations.forEach((dest) => {
-    const nights = dest.nights || dest.days || 0;
-
-    // Use pricing engine fields if available, else fall back to costPerDay
-    const perNight = (() => {
-      if (dest.economyPerNight !== undefined) {
-        if (budgetType === 'economy') return dest.economyPerNight;
-        if (budgetType === 'luxury') return dest.luxuryPerNight;
-        return dest.standardPerNight;
-      }
-      // legacy / manual destination
-      return dest.avgPrice || dest.costPerDay || dest.minPrice || 0;
-    })();
-
-    accommodationTotal += perNight * nights;
-    transportTotal += dest.transportCharge || 0;
-    activitiesTotal += dest.activitiesCharge || 0;
-  });
-
-  // Multiply accommodation by travelers; transport/activities are per-group
-  const totalPrice =
-    accommodationTotal * travelers + transportTotal + activitiesTotal;
-
-  return {
-    totalDays,
-    totalPrice,
-    accommodationTotal: accommodationTotal * travelers,
-    transportTotal,
-    activitiesTotal,
-  };
+// Recalculates saved carts, because older ones hold totals from the previous formula.
+const restoreCart = (saved) => {
+  if (!saved || !Array.isArray(saved.destinations)) return defaultCart;
+  const cart = { ...defaultCart, ...saved };
+  return { ...cart, ...calculateTotals(cart.destinations, cart.numberOfTravelers, cart.budgetType) };
 };
 
 export const CartProvider = ({ children }) => {
-  const savedCart = getFromLocalStorage('cart');
-  const [cart, setCart] = useState(savedCart || defaultCart);
+  const [cart, setCart] = useState(() => restoreCart(getFromLocalStorage('cart')));
 
   const updateCart = (updates) => {
     setCart((prev) => {
@@ -85,7 +69,10 @@ export const CartProvider = ({ children }) => {
   };
 
   const addDestination = (destination) => {
-    updateCart({ destinations: [...cart.destinations, destination] });
+    setCart((prev) => {
+      const destinations = [...prev.destinations, destination];
+      return { ...prev, destinations, ...calculateTotals(destinations, prev.numberOfTravelers, prev.budgetType) };
+    });
   };
 
   const removeDestination = (index) => {
